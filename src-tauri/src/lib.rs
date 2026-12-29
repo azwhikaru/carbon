@@ -71,7 +71,15 @@ pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
         .filter(|c| c.is_ascii_alphanumeric())
         .take(12)
         .collect();
-    let label = format!("capture-{short_id}");
+    let label = format!("capture-{kind}-{short_id}");
+
+    // When transitioning from confirm to live task, close any lingering confirm window for the same ID
+    if kind == "task" {
+        let confirm_label = format!("capture-confirm-{short_id}");
+        if let Some(old) = app.get_webview_window(&confirm_label) {
+            let _ = old.close();
+        }
+    }
 
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.unminimize();
@@ -287,6 +295,9 @@ pub fn run() {
             commands::pause_download,
             commands::resume_download,
             commands::retry_download,
+            commands::retry_all_failed,
+            commands::compute_task_sha256,
+            commands::reset_category_rules,
             commands::delete_download,
             commands::pause_all,
             commands::resume_all,

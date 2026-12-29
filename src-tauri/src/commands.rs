@@ -96,6 +96,37 @@ pub async fn retry_download(state: State<'_, AppState>, id: String) -> Result<()
 }
 
 #[tauri::command]
+pub async fn retry_all_failed(state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.retry_all_failed().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn compute_task_sha256(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<String, String> {
+    let task = state
+        .engine
+        .get_task(&id)
+        .await
+        .ok_or_else(|| "Task not found".to_string())?;
+    crate::engine::compute_file_sha256(std::path::PathBuf::from(task.file_path)).await
+}
+
+#[tauri::command]
+pub async fn reset_category_rules(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, String> {
+    let mut settings = state.engine.get_settings().await;
+    settings.category_rules = crate::models::default_category_rules();
+    let saved = state.engine.update_settings(settings).await?;
+    let _ = app.emit("settings:updated", &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
 pub async fn delete_download(
     state: State<'_, AppState>,
     id: String,
