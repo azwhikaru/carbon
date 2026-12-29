@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Carbon",
   "version": "0.1.0",
-  "permissions": ["downloads", "cookies", "contextMenus", "storage", "alarms", "webRequest", "tabs"],
+  "permissions": ["downloads", "cookies", "contextMenus", "storage", "alarms", "webRequest", "tabs", "scripting"],
   "host_permissions": ["http://127.0.0.1:17890/*", "<all_urls>"],
   "background": {
     "service_worker": "background.js"

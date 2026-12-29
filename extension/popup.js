@@ -46,6 +46,62 @@ openBtn.title = t.open;
 let activeTab = "tasks";
 let mediaItems = [];
 
+function isContextValid() {
+  try {
+    return typeof chrome !== "undefined" && Boolean(chrome.runtime && chrome.runtime.id);
+  } catch {
+    return false;
+  }
+}
+
+function safeSendMessage(payload) {
+  return new Promise((resolve) => {
+    if (!isContextValid()) {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(payload, (resp) => {
+        try {
+          if (chrome.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          resolve(resp ?? null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function safeSendTabMessage(tabId, payload) {
+  return new Promise((resolve) => {
+    if (!isContextValid()) {
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.tabs.sendMessage(tabId, payload, (resp) => {
+        try {
+          if (chrome.runtime.lastError) {
+            resolve(null);
+            return;
+          }
+          resolve(resp ?? null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -246,7 +302,7 @@ function renderMedia() {
     btn.textContent = t.download;
     btn.addEventListener("click", () => {
       btn.disabled = true;
-      chrome.runtime.sendMessage({ type: "grabMedia", item }, (resp) => {
+      void safeSendMessage({ type: "grabMedia", item }).then((resp) => {
         if (resp?.ok) {
           btn.textContent = t.sent;
           btn.className = "dl-btn done";
@@ -288,21 +344,13 @@ async function scanActiveTabMedia() {
     const merged = new Map();
 
     // 1. Sniffed network streams from background
-    const sniffed = await new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: "getTabMedia", tabId: tab.id }, (r) => {
-        void chrome.runtime.lastError;
-        resolve(r?.items || []);
-      });
-    });
+    const sniffResp = await safeSendMessage({ type: "getTabMedia", tabId: tab.id });
+    const sniffed = sniffResp?.items || [];
     for (const it of sniffed) merged.set(it.url, it);
 
     // 2. On-demand DOM & player extraction from content script
-    const domItems = await new Promise((resolve) => {
-      chrome.tabs.sendMessage(tab.id, { type: "scanPageMedia" }, (r) => {
-        void chrome.runtime.lastError;
-        resolve(r?.items || []);
-      });
-    });
+    const domResp = await safeSendTabMessage(tab.id, { type: "scanPageMedia" });
+    const domItems = domResp?.items || [];
     for (const it of domItems) {
       if (!merged.has(it.url)) merged.set(it.url, it);
     }
@@ -317,27 +365,23 @@ async function scanActiveTabMedia() {
       (it) => !it.size && it.kind !== "page" && it.kind !== "hls"
     );
     if (missing.length > 0) {
-      chrome.runtime.sendMessage(
-        {
-          type: "probeMediaSizes",
-          items: missing.map((it) => ({ url: it.url, referrer: it.referrer })),
-        },
-        (resp) => {
-          void chrome.runtime.lastError;
-          const sizes = resp?.sizes;
-          if (!sizes) return;
-          let changed = false;
-          for (const it of mediaItems) {
-            if (!it.size && sizes[it.url] > 0) {
-              it.size = sizes[it.url];
-              changed = true;
-            }
-          }
-          if (changed && activeTab === "media") {
-            renderMedia();
+      void safeSendMessage({
+        type: "probeMediaSizes",
+        items: missing.map((it) => ({ url: it.url, referrer: it.referrer })),
+      }).then((resp) => {
+        const sizes = resp?.sizes;
+        if (!sizes) return;
+        let changed = false;
+        for (const it of mediaItems) {
+          if (!it.size && sizes[it.url] > 0) {
+            it.size = sizes[it.url];
+            changed = true;
           }
         }
-      );
+        if (changed && activeTab === "media") {
+          renderMedia();
+        }
+      });
     }
   } catch {
     // ignore restricted pages
@@ -359,14 +403,32 @@ function switchTab(next) {
 tabTasksBtn.addEventListener("click", () => switchTab("tasks"));
 tabMediaBtn.addEventListener("click", () => switchTab("media"));
 
-chrome.storage.local.get({ enabled: true }, (data) => {
-  toggleBtn.setAttribute("aria-checked", data.enabled !== false ? "true" : "false");
-});
+if (isContextValid()) {
+  try {
+    chrome.storage.local.get({ enabled: true }, (data) => {
+      try {
+        if (chrome.runtime.lastError) return;
+        toggleBtn.setAttribute("aria-checked", data?.enabled !== false ? "true" : "false");
+      } catch {
+        // ignore
+      }
+    });
+  } catch {
+    // ignore
+  }
+}
 
 toggleBtn.addEventListener("click", () => {
   const next = toggleBtn.getAttribute("aria-checked") !== "true";
   toggleBtn.setAttribute("aria-checked", next ? "true" : "false");
-  chrome.storage.local.set({ enabled: next });
+  if (!isContextValid()) return;
+  try {
+    chrome.storage.local.set({ enabled: next }, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch {
+    // ignore
+  }
 });
 
 openBtn.addEventListener("click", async () => {
@@ -380,10 +442,8 @@ openBtn.addEventListener("click", async () => {
 
 void loadTasks();
 void scanActiveTabMedia();
-chrome.runtime.sendMessage({ type: "refresh" }, () => {
-  void chrome.runtime.lastError;
-});
+void safeSendMessage({ type: "refresh" });
 const poll = setInterval(() => {
   if (activeTab === "tasks") void loadTasks();
 }, 1000);
-window.addEventListener("unload", () => clearInterval(poll));
+window.addEventListener("pagehide", () => clearInterval(poll));

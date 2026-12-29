@@ -1,3 +1,19 @@
+(() => {
+  if (typeof globalThis.__carbonContentTeardown === "function") {
+    try {
+      globalThis.__carbonContentTeardown();
+    } catch {
+      // ignore teardown errors from prior invalidated instance
+    }
+  }
+  try {
+    document
+      .querySelectorAll('[data-carbon-overlay="1"]')
+      .forEach((el) => el.remove());
+  } catch {
+    // ignore DOM cleanup errors
+  }
+
 const VIDEO_PAGE_PATTERNS = [
   "youtube.com/watch",
   "youtube.com/shorts/",
@@ -266,26 +282,150 @@ let activeVideo = null;
 let hoverOverlay = false;
 let menuOpen = false;
 let dismissed = false;
+let invalidated = false;
 let captureEnabled = true;
 let hideTimer = null;
 let rafId = null;
 let feedbackTimer = null;
 let cachedStreams = [];
 
-chrome.storage.local.get({ enabled: true }, (d) => {
-  captureEnabled = d.enabled !== false;
-});
-chrome.storage.onChanged.addListener((changes, area) => {
+function isContextValid() {
+  try {
+    return (
+      !invalidated &&
+      typeof chrome !== "undefined" &&
+      Boolean(chrome.runtime && chrome.runtime.id)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function teardown() {
+  if (invalidated) return;
+  invalidated = true;
+  dismissed = true;
+  clearHideTimer();
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer);
+    feedbackTimer = null;
+  }
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  try {
+    overlayHost?.remove();
+  } catch {
+    // ignore
+  }
+  overlayHost = null;
+  overlayRoot = null;
+  pillEl = null;
+  mainBtn = null;
+  labelEl = null;
+  dropBtn = null;
+  menuEl = null;
+  activeVideo = null;
+  cachedStreams = [];
+  hoverOverlay = false;
+  menuOpen = false;
+
+  document.removeEventListener("pointermove", onPointerMove);
+  document.removeEventListener("fullscreenchange", onFullscreenChange);
+  document.removeEventListener("click", onDocumentClick);
+  window.removeEventListener("scroll", queueReposition, { capture: true });
+  window.removeEventListener("resize", queueReposition);
+
+  try {
+    chrome.storage?.onChanged?.removeListener(onStorageChanged);
+  } catch {
+    // ignore invalidated context
+  }
+  try {
+    chrome.runtime?.onMessage?.removeListener(onRuntimeMessage);
+  } catch {
+    // ignore invalidated context
+  }
+
+  if (globalThis.__carbonContentTeardown === teardown) {
+    delete globalThis.__carbonContentTeardown;
+  }
+}
+
+globalThis.__carbonContentTeardown = teardown;
+
+function safeSendMessage(payload) {
+  return new Promise((resolve) => {
+    if (!isContextValid()) {
+      teardown();
+      resolve(null);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(payload, (resp) => {
+        try {
+          if (chrome.runtime.lastError) {
+            if (!isContextValid()) teardown();
+            resolve(null);
+            return;
+          }
+          resolve(resp ?? null);
+        } catch {
+          teardown();
+          resolve(null);
+        }
+      });
+    } catch {
+      teardown();
+      resolve(null);
+    }
+  });
+}
+
+function onStorageChanged(changes, area) {
+  if (!isContextValid()) {
+    teardown();
+    return;
+  }
   if (area === "local" && changes.enabled) {
     captureEnabled = changes.enabled.newValue !== false;
     if (!captureEnabled) hideOverlay(true);
   }
-});
+}
+
+if (isContextValid()) {
+  try {
+    chrome.storage.local.get({ enabled: true }, (d) => {
+      try {
+        if (chrome.runtime.lastError) {
+          if (!isContextValid()) teardown();
+          return;
+        }
+        captureEnabled = d?.enabled !== false;
+      } catch {
+        teardown();
+      }
+    });
+  } catch {
+    teardown();
+  }
+  try {
+    chrome.storage.onChanged.addListener(onStorageChanged);
+  } catch {
+    teardown();
+  }
+}
 
 function ensureOverlay() {
-  if (overlayHost) return;
+  if (!isContextValid()) {
+    teardown();
+    return false;
+  }
+  if (overlayHost) return true;
 
   overlayHost = document.createElement("div");
+  overlayHost.dataset.carbonOverlay = "1";
   overlayHost.style.cssText =
     "position:fixed;top:0;left:0;z-index:2147483647;pointer-events:none;";
 
@@ -505,11 +645,15 @@ function ensureOverlay() {
   mainBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     e.preventDefault();
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
     if (cachedStreams.length > 0) {
       grabItem(cachedStreams[0]);
     } else {
       void collectStreams().then((list) => {
-        if (list.length > 0) grabItem(list[0]);
+        if (!invalidated && list.length > 0) grabItem(list[0]);
       });
     }
   });
@@ -517,10 +661,16 @@ function ensureOverlay() {
   dropBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     e.preventDefault();
+    if (!isContextValid()) {
+      teardown();
+      return;
+    }
     menuOpen = !menuOpen;
-    menuEl.classList.toggle("open", menuOpen);
+    menuEl?.classList.toggle("open", menuOpen);
     if (menuOpen) {
-      void collectStreams().then(renderMenu);
+      void collectStreams().then((list) => {
+        if (!invalidated) renderMenu(list);
+      });
     }
   });
 
@@ -531,17 +681,12 @@ function ensureOverlay() {
     hideOverlay(true);
   });
 
-  document.addEventListener("click", () => {
-    if (menuOpen) {
-      menuOpen = false;
-      menuEl.classList.remove("open");
-    }
-  });
+  return true;
 }
 
 function grabItem(item) {
-  chrome.runtime.sendMessage({ type: "grabMedia", item }, (resp) => {
-    void chrome.runtime.lastError;
+  void safeSendMessage({ type: "grabMedia", item }).then((resp) => {
+    if (invalidated) return;
     if (resp?.ok && mainBtn && labelEl) {
       menuOpen = false;
       menuEl?.classList.remove("open");
@@ -592,35 +737,35 @@ function renderMenu(items) {
 }
 
 async function collectStreams() {
-  const merged = new Map();
-  const domItems = scanPageMedia();
-  for (const it of domItems) merged.set(it.url, it);
+  try {
+    if (!isContextValid()) {
+      teardown();
+      return [];
+    }
+    const merged = new Map();
+    const domItems = scanPageMedia();
+    for (const it of domItems) merged.set(it.url, it);
 
-  const sniffed = await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ type: "getSelfTabMedia" }, (resp) => {
-      void chrome.runtime.lastError;
-      resolve(resp?.items || []);
-    });
-  });
-  for (const it of sniffed) {
-    if (!merged.has(it.url)) merged.set(it.url, it);
-  }
+    const sniffResp = await safeSendMessage({ type: "getSelfTabMedia" });
+    if (invalidated) return [];
+    const sniffed = sniffResp?.items || [];
+    for (const it of sniffed) {
+      if (!merged.has(it.url)) merged.set(it.url, it);
+    }
 
-  cachedStreams = Array.from(merged.values());
-  if (dropBtn) {
-    dropBtn.style.display = cachedStreams.length > 1 ? "flex" : "none";
-  }
+    cachedStreams = Array.from(merged.values());
+    if (dropBtn) {
+      dropBtn.style.display = cachedStreams.length > 1 ? "flex" : "none";
+    }
 
-  // Probe missing sizes asynchronously in background so dropdown shows file sizes
-  const missing = cachedStreams.filter((it) => !it.size && it.kind !== "page" && it.kind !== "hls");
-  if (missing.length > 0) {
-    chrome.runtime.sendMessage(
-      {
+    // Probe missing sizes asynchronously in background so dropdown shows file sizes
+    const missing = cachedStreams.filter((it) => !it.size && it.kind !== "page" && it.kind !== "hls");
+    if (missing.length > 0) {
+      void safeSendMessage({
         type: "probeMediaSizes",
         items: missing.map((it) => ({ url: it.url, referrer: it.referrer })),
-      },
-      (resp) => {
-        void chrome.runtime.lastError;
+      }).then((resp) => {
+        if (invalidated) return;
         const sizes = resp?.sizes;
         if (!sizes) return;
         let changed = false;
@@ -633,10 +778,12 @@ async function collectStreams() {
         if (changed && menuOpen) {
           renderMenu(cachedStreams);
         }
-      }
-    );
+      });
+    }
+    return cachedStreams;
+  } catch {
+    return [];
   }
-  return cachedStreams;
 }
 
 function clearHideTimer() {
@@ -665,6 +812,10 @@ function hideOverlay(immediate) {
 
 function positionOverlay() {
   rafId = null;
+  if (!isContextValid()) {
+    teardown();
+    return;
+  }
   if (!pillEl || !activeVideo || dismissed || !captureEnabled || document.fullscreenElement) {
     hideOverlay(false);
     return;
@@ -691,11 +842,15 @@ function positionOverlay() {
 }
 
 function showForVideo(video) {
+  if (!isContextValid()) {
+    teardown();
+    return;
+  }
   if (dismissed || !captureEnabled || document.fullscreenElement) return;
   const rect = video.getBoundingClientRect();
   if (rect.width < 260 || rect.height < 150) return;
 
-  ensureOverlay();
+  if (!ensureOverlay()) return;
   clearHideTimer();
   activeVideo = video;
   pillEl.classList.add("show");
@@ -715,38 +870,51 @@ function findVideoUnderPoint(x, y) {
 }
 
 let lastMoveCheck = 0;
-document.addEventListener(
-  "pointermove",
-  (e) => {
-    if (dismissed || !captureEnabled || hoverOverlay || menuOpen) return;
-    const now = performance.now();
-    if (now - lastMoveCheck < 80) return;
-    lastMoveCheck = now;
+function onPointerMove(e) {
+  if (!isContextValid()) {
+    teardown();
+    return;
+  }
+  if (dismissed || !captureEnabled || hoverOverlay || menuOpen) return;
+  const now = performance.now();
+  if (now - lastMoveCheck < 80) return;
+  lastMoveCheck = now;
 
-    const hit = findVideoUnderPoint(e.clientX, e.clientY);
-    if (hit) {
-      if (hit !== activeVideo || !pillEl?.classList.contains("show")) {
-        showForVideo(hit);
-      }
-    } else if (activeVideo) {
-      scheduleHide();
+  const hit = findVideoUnderPoint(e.clientX, e.clientY);
+  if (hit) {
+    if (hit !== activeVideo || !pillEl?.classList.contains("show")) {
+      showForVideo(hit);
     }
-  },
-  { passive: true }
-);
+  } else if (activeVideo) {
+    scheduleHide();
+  }
+}
 
 function queueReposition() {
+  if (!isContextValid()) {
+    teardown();
+    return;
+  }
   if (!activeVideo || rafId !== null) return;
   rafId = requestAnimationFrame(positionOverlay);
 }
 
-window.addEventListener("scroll", queueReposition, { capture: true, passive: true });
-window.addEventListener("resize", queueReposition, { passive: true });
-document.addEventListener("fullscreenchange", () => {
+function onFullscreenChange() {
   if (document.fullscreenElement) hideOverlay(false);
-});
+}
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+function onDocumentClick() {
+  if (menuOpen && menuEl) {
+    menuOpen = false;
+    menuEl.classList.remove("open");
+  }
+}
+
+function onRuntimeMessage(msg, _sender, sendResponse) {
+  if (!isContextValid()) {
+    teardown();
+    return false;
+  }
   if (msg?.type === "scanPageMedia") {
     try {
       sendResponse({ items: scanPageMedia() });
@@ -759,4 +927,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     void collectStreams();
   }
   return false;
-});
+}
+
+document.addEventListener("pointermove", onPointerMove, { passive: true });
+window.addEventListener("scroll", queueReposition, { capture: true, passive: true });
+window.addEventListener("resize", queueReposition, { passive: true });
+document.addEventListener("fullscreenchange", onFullscreenChange);
+document.addEventListener("click", onDocumentClick);
+
+if (isContextValid()) {
+  try {
+    chrome.runtime.onMessage.addListener(onRuntimeMessage);
+  } catch {
+    teardown();
+  }
+}
+})();

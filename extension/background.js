@@ -174,6 +174,38 @@ async function sendToCarbon({ url, filename, referrer, mime, fileSize }) {
   return resp.ok;
 }
 
+function safeRespond(sendResponse, payload) {
+  try {
+    sendResponse(payload);
+  } catch {
+    // ignore closed message port
+  }
+}
+
+async function reinjectContentScripts() {
+  if (!chrome.scripting?.executeScript) return;
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
+  } catch {
+    return;
+  }
+  for (const tab of tabs) {
+    if (!tab.id || tab.discarded || !tab.url) continue;
+    const u = tab.url.toLowerCase();
+    if (
+      u.includes("chromewebstore.google.com") ||
+      u.includes("chrome.google.com/webstore") ||
+      u.includes("microsoftedge.microsoft.com/addons")
+    ) {
+      continue;
+    }
+    chrome.scripting
+      .executeScript({ target: { tabId: tab.id }, files: ["content.js"] })
+      .catch(() => {});
+  }
+}
+
 async function refreshBadge() {
   try {
     const resp = await fetchWithTimeout("/v1/ping", { method: "GET" }, 800);
@@ -186,18 +218,28 @@ async function refreshBadge() {
     await chrome.action.setBadgeBackgroundColor({ color: "#007AFF" });
     await chrome.action.setBadgeText({ text: count > 0 ? String(count) : "" });
   } catch {
-    await chrome.action.setBadgeText({ text: "" });
+    try {
+      await chrome.action.setBadgeText({ text: "" });
+    } catch {
+      // ignore
+    }
   }
 }
 
 function setupContextMenu() {
   chrome.contextMenus.removeAll(() => {
+    void chrome.runtime.lastError;
     const isZh = (chrome.i18n.getUILanguage?.() || "").toLowerCase().startsWith("zh");
-    chrome.contextMenus.create({
-      id: MENU_ID,
-      title: isZh ? "使用 Carbon 下载" : "Download with Carbon",
-      contexts: ["link", "video", "audio", "image"],
-    });
+    chrome.contextMenus.create(
+      {
+        id: MENU_ID,
+        title: isZh ? "使用 Carbon 下载" : "Download with Carbon",
+        contexts: ["link", "video", "audio", "image"],
+      },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
   });
 }
 
@@ -275,13 +317,17 @@ chrome.webRequest.onResponseStarted.addListener(
       kind: isManifest ? "hls" : "media",
     });
 
-    chrome.tabs.sendMessage(
-      details.tabId,
-      { type: "mediaSniffed", count: map.size },
-      () => {
-        void chrome.runtime.lastError;
-      }
-    );
+    try {
+      chrome.tabs.sendMessage(
+        details.tabId,
+        { type: "mediaSniffed", count: map.size },
+        () => {
+          void chrome.runtime.lastError;
+        }
+      );
+    } catch {
+      // ignore tabs without active content script
+    }
   },
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
@@ -301,6 +347,7 @@ chrome.runtime.onInstalled.addListener(() => {
   setupContextMenu();
   chrome.alarms.create("carbon-heartbeat", { periodInMinutes: 0.5 });
   void refreshBadge();
+  void reinjectContentScripts();
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -322,7 +369,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   void sendToCarbon({
     url: targetUrl,
     referrer: tab?.url || info.pageUrl,
-  }).then(() => refreshBadge());
+  })
+    .then(() => refreshBadge())
+    .catch(() => {});
 });
 
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
@@ -380,7 +429,9 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "refresh") {
-    void refreshBadge().then(() => sendResponse({ ok: true }));
+    void refreshBadge()
+      .then(() => safeRespond(sendResponse, { ok: true }))
+      .catch(() => safeRespond(sendResponse, { ok: false }));
     return true;
   }
   if (msg?.type === "getSelfTabMedia") {
@@ -389,13 +440,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       typeof tabId === "number" && tabMedia.has(tabId)
         ? Array.from(tabMedia.get(tabId).values())
         : [];
-    sendResponse({ items });
+    safeRespond(sendResponse, { items });
     return true;
   }
   if (msg?.type === "getTabMedia") {
     const tabId = Number(msg.tabId);
     const items = tabMedia.has(tabId) ? Array.from(tabMedia.get(tabId).values()) : [];
-    sendResponse({ items });
+    safeRespond(sendResponse, { items });
     return true;
   }
   if (msg?.type === "probeMediaSizes" && Array.isArray(msg.items)) {
@@ -411,9 +462,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         for (const [u, sz] of pairs) {
           if (sz > 0) sizes[u] = sz;
         }
-        sendResponse({ sizes });
+        safeRespond(sendResponse, { sizes });
       })
-      .catch(() => sendResponse({ sizes: {} }));
+      .catch(() => safeRespond(sendResponse, { sizes: {} }));
     return true;
   }
   if (msg?.type === "grabMedia" && msg.item?.url) {
@@ -427,9 +478,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })
       .then((ok) => {
         void refreshBadge();
-        sendResponse({ ok });
+        safeRespond(sendResponse, { ok });
       })
-      .catch(() => sendResponse({ ok: false }));
+      .catch(() => safeRespond(sendResponse, { ok: false }));
     return true;
   }
   return false;
