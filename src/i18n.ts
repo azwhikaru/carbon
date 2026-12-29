@@ -106,6 +106,9 @@ const zh = {
   methodSignature: "文件特征",
   moveUp: "上移",
   moveDown: "下移",
+  confirmClearAll: "确定清除全部下载项？",
+  confirmClearCompleted: "确定清除已完成项？",
+  clearAction: "清除",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -214,6 +217,9 @@ const en: Record<keyof typeof zh, string> = {
   methodSignature: "File Signature",
   moveUp: "Move up",
   moveDown: "Move down",
+  confirmClearAll: "Clear all downloads?",
+  confirmClearCompleted: "Clear completed downloads?",
+  clearAction: "Clear",
 };
 
 export type Dict = Record<keyof typeof zh, string>;

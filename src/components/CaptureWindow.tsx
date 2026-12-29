@@ -52,20 +52,15 @@ function extractHost(rawUrl: string): string {
 function WaveText({
   text,
   playKey,
-  color,
-  fontSize = 11.5,
-  fontWeight = 600,
-  mono = false,
-  stepMs = 34,
+  fontSize = 12,
+  stepMs = 22,
 }: {
   text: string;
   playKey: number;
-  color?: string;
   fontSize?: number;
-  fontWeight?: number;
-  mono?: boolean;
   stepMs?: number;
 }) {
+  const theme = useTheme();
   return (
     <Box
       key={playKey}
@@ -74,17 +69,19 @@ function WaveText({
         display: "inline-flex",
         alignItems: "center",
         fontSize,
-        fontWeight,
-        fontFamily: mono ? "ui-monospace, Consolas, monospace" : undefined,
-        color: color || "success.main",
+        lineHeight: "20px",
+        fontFamily: "ui-monospace, Consolas, monospace",
+        color: "text.primary",
         whiteSpace: "pre",
+        overflow: "hidden",
+        "--verify-pass": theme.palette.success.main,
       }}
     >
       {Array.from(text).map((ch, idx) => (
         <span
           key={idx}
           className="anim-verify-char"
-          style={{ animationDelay: `${Math.min(idx, 28) * stepMs}ms` }}
+          style={{ animationDelay: `${Math.min(idx, 56) * stepMs}ms` }}
         >
           {ch}
         </span>
@@ -123,19 +120,26 @@ export function CaptureWindow({
 
   // Multi-algorithm auto-detect checksum verification
   const [hashOpen, setHashOpen] = useState(false);
-  const [activeAlgo, setActiveAlgo] = useState<HashAlgorithm>("sha256");
   const [hashCache, setHashCache] = useState<
     Partial<Record<HashAlgorithm, string>>
   >({});
   const [hashLoading, setHashLoading] = useState(false);
   const [expectedHash, setExpectedHash] = useState("");
-  const [hashCopied, setHashCopied] = useState(false);
   const [celebrateKey, setCelebrateKey] = useState(0);
+  const [wavePlaying, setWavePlaying] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
   const prevMatchRef = useRef(false);
+  const waveTimerRef = useRef<number | null>(null);
+  const verifyInputRef = useRef<HTMLInputElement>(null);
 
   const focusedRef = useRef(false);
   const hydratedRef = useRef(Boolean(bootstrap?.task));
+
+  useEffect(() => {
+    return () => {
+      if (waveTimerRef.current) window.clearTimeout(waveTimerRef.current);
+    };
+  }, []);
 
   const ensureHash = useCallback(
     async (taskId: string, algo: HashAlgorithm) => {
@@ -153,8 +157,7 @@ export function CaptureWindow({
   );
 
   const detected = useMemo(() => detectChecksum(expectedHash), [expectedHash]);
-  const displayAlgo: HashAlgorithm = detected?.algo ?? activeAlgo;
-  const computedDigest = hashCache[displayAlgo] ?? null;
+  const computedDigest = detected ? (hashCache[detected.algo] ?? null) : null;
   const hashMatches =
     detected && computedDigest ? detected.normalized === computedDigest : null;
 
@@ -162,7 +165,6 @@ export function CaptureWindow({
   useEffect(() => {
     if (!hashOpen || !task || task.status !== "completed") return;
     if (detected && !hashCache[detected.algo]) {
-      setActiveAlgo(detected.algo);
       void ensureHash(task.id, detected.algo);
     }
   }, [hashOpen, task, detected, hashCache, ensureHash]);
@@ -173,28 +175,26 @@ export function CaptureWindow({
       setCelebrateKey((k) => k + 1);
       if (settings.verifyEffect === "confetti") {
         setShowConfetti(true);
+      } else if (settings.verifyEffect === "wave") {
+        if (verifyInputRef.current) {
+          verifyInputRef.current.scrollLeft = 0;
+        }
+        const visibleLen = Math.min(expectedHash.length, 56);
+        const stepMs = visibleLen > 32 ? 15 : 22;
+        setWavePlaying(true);
+        if (waveTimerRef.current) window.clearTimeout(waveTimerRef.current);
+        waveTimerRef.current = window.setTimeout(() => {
+          setWavePlaying(false);
+          waveTimerRef.current = null;
+        }, visibleLen * stepMs + 480);
       }
     }
     prevMatchRef.current = hashMatches === true;
-  }, [hashMatches, settings.verifyEffect]);
+  }, [hashMatches, settings.verifyEffect, expectedHash]);
 
-  const handleToggleVerify = async () => {
+  const handleToggleVerify = () => {
     if (!task || task.status !== "completed") return;
-    if (hashOpen) {
-      setHashOpen(false);
-      return;
-    }
-    setHashOpen(true);
-    if (!hashCache[displayAlgo]) {
-      await ensureHash(task.id, displayAlgo);
-    }
-  };
-
-  const handleCopyHash = () => {
-    if (!computedDigest) return;
-    void navigator.clipboard.writeText(computedDigest);
-    setHashCopied(true);
-    window.setTimeout(() => setHashCopied(false), 1200);
+    setHashOpen((v) => !v);
   };
 
   useEffect(() => {
@@ -217,7 +217,11 @@ export function CaptureWindow({
       setHashOpen(false);
       setHashCache({});
       setExpectedHash("");
-      setActiveAlgo("sha256");
+      setWavePlaying(false);
+      if (waveTimerRef.current) {
+        window.clearTimeout(waveTimerRef.current);
+        waveTimerRef.current = null;
+      }
       setShowConfetti(false);
       prevMatchRef.current = false;
       hydratedRef.current = true;
@@ -392,10 +396,6 @@ export function CaptureWindow({
               ? dict.failed
               : "Carbon";
 
-  const shortDigest = computedDigest
-    ? `${computedDigest.slice(0, 12)}...${computedDigest.slice(-8)}`
-    : "—";
-
   return (
     <Box
       sx={{
@@ -447,11 +447,7 @@ export function CaptureWindow({
             sx={{
               fontSize: 12,
               fontWeight: 500,
-              color: isCompleted
-                ? "success.main"
-                : isError
-                  ? "error.main"
-                  : "text.secondary",
+              color: "text.secondary",
             }}
           >
             {headerTag}
@@ -604,14 +600,21 @@ export function CaptureWindow({
             display: "flex",
             flexDirection: "column",
             flex: 1,
-            justifyContent: "space-between",
+            minHeight: 0,
             px: 2.25,
-            py: 1.75,
-            gap: 1.35,
+            py: 1.5,
+            gap: 1.25,
           }}
         >
           {/* Compact, balanced hero file row (no dead whitespace) */}
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.35 }}>
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1.35,
+              flexShrink: 0,
+            }}
+          >
             {isCompleted ? (
               <Box
                 sx={{
@@ -750,9 +753,7 @@ export function CaptureWindow({
                     flexShrink: 0,
                   }}
                 >
-                  {isCompleted && stats.durationMs > 0
-                    ? formatDuration(stats.durationMs)
-                    : sourceHost}
+                  {sourceHost}
                 </Typography>
               </Box>
             </Box>
@@ -760,12 +761,21 @@ export function CaptureWindow({
 
           {/* Middle telemetry + Steam-style chart */}
           {isCompleted ? (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.15 }}>
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                gap: 1.15,
+              }}
+            >
               <Box
                 sx={{
                   display: "grid",
                   gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
                   gap: 1,
+                  flexShrink: 0,
                 }}
               >
                 <StatTile
@@ -792,163 +802,172 @@ export function CaptureWindow({
                 />
               </Box>
 
-              {hashOpen ? (
+              <Box
+                sx={{
+                  flex: 1,
+                  minHeight: 92,
+                  display: "flex",
+                  flexDirection: "column",
+                  p: 1.25,
+                  borderRadius: "9px",
+                  bgcolor: subtleTrackBg(theme),
+                }}
+              >
+                <SpeedChart
+                  samples={stats.samples}
+                  fill
+                  netLabel={dict.netSpeed}
+                  diskLabel={dict.diskSpeed}
+                />
+              </Box>
+
+              {hashOpen && (
                 <Box
                   sx={{
+                    flexShrink: 0,
                     display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "center",
-                    gap: 1,
-                    px: 1.35,
-                    height: 116,
-                    borderRadius: "9px",
-                    bgcolor: subtleTrackBg(theme),
-                  }}
-                >
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 1,
-                    }}
-                  >
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                      <Box
-                        sx={{
-                          px: 0.75,
-                          py: 0.2,
-                          borderRadius: "5px",
-                          bgcolor: isDark
-                            ? "rgba(255,255,255,0.08)"
-                            : "rgba(0,0,0,0.06)",
-                          fontSize: 10.5,
-                          fontWeight: 600,
-                          color: detected ? "primary.main" : "text.secondary",
-                        }}
-                      >
-                        {HASH_LABELS[displayAlgo]}
-                      </Box>
-
-                      {hashLoading ? (
-                        <CircularProgress
-                          size={13}
-                          sx={{ color: "text.secondary" }}
-                        />
-                      ) : hashMatches === true &&
-                        settings.verifyEffect === "wave" ? (
-                        <Tooltip title={computedDigest || ""}>
-                          <Box
-                            onClick={handleCopyHash}
-                            sx={{ cursor: "pointer" }}
-                          >
-                            <WaveText
-                              text={hashCopied ? dict.copied : shortDigest}
-                              playKey={celebrateKey}
-                              mono={!hashCopied}
-                              fontSize={11.5}
-                              stepMs={22}
-                            />
-                          </Box>
-                        </Tooltip>
-                      ) : (
-                        <Tooltip
-                          title={hashCopied ? dict.copied : computedDigest || ""}
-                        >
-                          <Typography
-                            onClick={handleCopyHash}
-                            className="tabular"
-                            sx={{
-                              fontSize: 11.5,
-                              fontFamily: "ui-monospace, Consolas, monospace",
-                              color:
-                                hashMatches === true || hashCopied
-                                  ? "success.main"
-                                  : "text.primary",
-                              cursor: "pointer",
-                            }}
-                          >
-                            {hashCopied ? dict.copied : shortDigest}
-                          </Typography>
-                        </Tooltip>
-                      )}
-                    </Box>
-
-                    {hashMatches === true ? (
-                      settings.verifyEffect === "wave" ? (
-                        <WaveText
-                          text={dict.verifyPassed}
-                          playKey={celebrateKey}
-                          fontSize={11.5}
-                          stepMs={48}
-                        />
-                      ) : (
-                        <Typography
-                          sx={{
-                            fontSize: 11.5,
-                            fontWeight: 600,
-                            color: "success.main",
-                            flexShrink: 0,
-                          }}
-                        >
-                          {dict.verifyPassed}
-                        </Typography>
-                      )
-                    ) : hashMatches === false ? (
-                      <Typography
-                        sx={{
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          color: "error.main",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {dict.mismatch}
-                      </Typography>
-                    ) : null}
-                  </Box>
-
-                  <InputBase
-                    value={expectedHash}
-                    onChange={(e) => setExpectedHash(e.target.value)}
-                    placeholder={dict.pasteChecksum}
-                    sx={{
-                      width: "100%",
-                      height: 30,
-                      px: 1.1,
-                      borderRadius: "6px",
-                      bgcolor: "background.default",
-                      fontSize: 11.5,
-                      fontFamily: "ui-monospace, Consolas, monospace",
-                      border: "1px solid",
+                    alignItems: "center",
+                    height: 34,
+                    px: 1.25,
+                    borderRadius: "8px",
+                    border: "1px solid",
+                    borderColor:
+                      hashMatches === true
+                        ? "success.main"
+                        : hashMatches === false
+                          ? "error.main"
+                          : "divider",
+                    bgcolor: isDark ? "rgba(255,255,255,0.04)" : "#FFFFFF",
+                    transition: "border-color 140ms ease",
+                    "&:focus-within": {
                       borderColor:
                         hashMatches === true
                           ? "success.main"
                           : hashMatches === false
                             ? "error.main"
-                            : "divider",
-                    }}
-                  />
-                </Box>
-              ) : (
-                <Box
-                  sx={{
-                    p: 1.25,
-                    borderRadius: "9px",
-                    bgcolor: subtleTrackBg(theme),
+                            : "primary.main",
+                    },
                   }}
                 >
-                  <SpeedChart
-                    samples={stats.samples}
-                    height={96}
-                    netLabel={dict.netSpeed}
-                    diskLabel={dict.diskSpeed}
-                  />
+                  <Box
+                    sx={{
+                      flex: 1,
+                      minWidth: 0,
+                      position: "relative",
+                      height: "100%",
+                      display: "flex",
+                      alignItems: "center",
+                    }}
+                  >
+                    <InputBase
+                      inputRef={verifyInputRef}
+                      autoFocus
+                      value={expectedHash}
+                      onChange={(e) => {
+                        if (waveTimerRef.current) {
+                          window.clearTimeout(waveTimerRef.current);
+                          waveTimerRef.current = null;
+                        }
+                        setWavePlaying(false);
+                        setExpectedHash(e.target.value);
+                      }}
+                      placeholder={dict.pasteChecksum}
+                      inputProps={{ spellCheck: false }}
+                      sx={{
+                        width: "100%",
+                        fontSize: 12,
+                        lineHeight: "20px",
+                        fontFamily: "ui-monospace, Consolas, monospace",
+                        color: wavePlaying
+                          ? "transparent"
+                          : hashMatches === true
+                            ? "success.main"
+                            : hashMatches === false
+                              ? "error.main"
+                              : "text.primary",
+                        caretColor: wavePlaying ? "transparent" : undefined,
+                        "& input": { p: 0, lineHeight: "20px" },
+                      }}
+                    />
+                    {wavePlaying && (
+                      <Box
+                        sx={{
+                          position: "absolute",
+                          inset: 0,
+                          display: "flex",
+                          alignItems: "center",
+                          overflow: "hidden",
+                          pointerEvents: "none",
+                        }}
+                      >
+                        <WaveText
+                          text={expectedHash}
+                          playKey={celebrateKey}
+                          stepMs={expectedHash.length > 32 ? 15 : 22}
+                        />
+                      </Box>
+                    )}
+                  </Box>
+
+                  <Box
+                    sx={{
+                      flexShrink: 0,
+                      ml: 1,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 0.5,
+                      height: 20,
+                      px: 0.75,
+                      borderRadius: "5px",
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      letterSpacing: "0.01em",
+                      bgcolor:
+                        hashMatches === true
+                          ? isDark
+                            ? "rgba(48,209,88,0.18)"
+                            : "rgba(34,197,94,0.14)"
+                          : hashMatches === false
+                            ? isDark
+                              ? "rgba(255,69,58,0.18)"
+                              : "rgba(239,68,68,0.12)"
+                            : detected
+                              ? isDark
+                                ? "rgba(10,132,255,0.18)"
+                                : "rgba(0,122,255,0.1)"
+                              : isDark
+                                ? "rgba(255,255,255,0.08)"
+                                : "rgba(0,0,0,0.06)",
+                      color:
+                        hashMatches === true
+                          ? "success.main"
+                          : hashMatches === false
+                            ? "error.main"
+                            : detected
+                              ? "primary.main"
+                              : "text.secondary",
+                    }}
+                  >
+                    {hashLoading && (
+                      <CircularProgress size={10} color="inherit" />
+                    )}
+                    <span>
+                      {detected ? HASH_LABELS[detected.algo] : dict.auto}
+                    </span>
+                  </Box>
                 </Box>
               )}
             </Box>
           ) : (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            <Box
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                display: "flex",
+                flexDirection: "column",
+                gap: 1,
+              }}
+            >
               {/* Unified live telemetry readout row (identical structure for Net & Disk) */}
               <Box
                 sx={{
@@ -957,6 +976,7 @@ export function CaptureWindow({
                   justifyContent: "space-between",
                   minHeight: 22,
                   gap: 1.5,
+                  flexShrink: 0,
                 }}
               >
                 {isError ? (
@@ -1066,6 +1086,10 @@ export function CaptureWindow({
               {/* Steam-style live bars + disk curve */}
               <Box
                 sx={{
+                  flex: 1,
+                  minHeight: 82,
+                  display: "flex",
+                  flexDirection: "column",
                   px: 1.25,
                   py: 1,
                   borderRadius: "9px",
@@ -1075,7 +1099,7 @@ export function CaptureWindow({
                 <SpeedChart
                   samples={stats.samples}
                   live
-                  height={86}
+                  fill
                   netLabel={dict.netSpeed}
                   diskLabel={dict.diskSpeed}
                 />
@@ -1084,6 +1108,7 @@ export function CaptureWindow({
               {/* Inset progress bar or segment grid */}
               <Box
                 sx={{
+                  flexShrink: 0,
                   px: 1.25,
                   py: 1,
                   borderRadius: "9px",
@@ -1109,6 +1134,7 @@ export function CaptureWindow({
               alignItems: "center",
               justifyContent: "space-between",
               gap: 1,
+              flexShrink: 0,
             }}
           >
             {isCompleted ? (
@@ -1125,7 +1151,7 @@ export function CaptureWindow({
                   <Tooltip title={dict.verify}>
                     <IconButton
                       aria-label={dict.verify}
-                      onClick={() => void handleToggleVerify()}
+                      onClick={handleToggleVerify}
                       sx={{
                         width: 30,
                         height: 30,

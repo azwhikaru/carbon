@@ -30,7 +30,6 @@ import type {
   ProxyMode,
   VerifyEffect,
 } from "../types";
-import { MorphSlider } from "./MorphSlider";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -223,7 +222,9 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
   };
 
   const speedLimitMb =
-    settings.speedLimitBps > 0 ? Math.round(settings.speedLimitBps / MB) : 0;
+    settings.speedLimitBps > 0
+      ? Number((settings.speedLimitBps / MB).toFixed(2))
+      : 0;
 
   return (
     <Box
@@ -325,63 +326,36 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
             </Row>
             <Divider />
 
-            <Row label={dict.segments} tall>
-              <MorphSlider
+            <Row label={dict.segments}>
+              <NumberInput
                 value={settings.segments}
-                presets={[
-                  { value: 4, label: "4" },
-                  { value: 8, label: "8" },
-                  { value: 16, label: "16" },
-                ]}
-                customLabel={dict.custom}
-                presetsTooltip={dict.presets}
                 min={1}
                 max={64}
-                step={1}
-                formatValue={(v) => String(v)}
-                onChange={() => {}}
                 onCommit={(v) => patch("segments", v)}
               />
             </Row>
             <Divider />
 
-            <Row label={dict.concurrent} tall>
-              <MorphSlider
+            <Row label={dict.concurrent}>
+              <NumberInput
                 value={settings.maxConcurrent}
-                presets={[
-                  { value: 1, label: "1" },
-                  { value: 3, label: "3" },
-                  { value: 5, label: "5" },
-                ]}
-                customLabel={dict.custom}
-                presetsTooltip={dict.presets}
                 min={1}
                 max={16}
-                step={1}
-                formatValue={(v) => String(v)}
-                onChange={() => {}}
                 onCommit={(v) => patch("maxConcurrent", v)}
               />
             </Row>
             <Divider />
 
-            <Row label={dict.speedLimit} tall>
-              <MorphSlider
+            <Row label={dict.speedLimit}>
+              <NumberInput
                 value={speedLimitMb}
-                presets={[
-                  { value: 0, label: dict.unlimited },
-                  { value: 5, label: "5M" },
-                  { value: 10, label: "10M" },
-                  { value: 20, label: "20M" },
-                ]}
-                customLabel={dict.custom}
-                presetsTooltip={dict.presets}
                 min={0}
-                max={100}
-                step={1}
-                formatValue={(v) => (v === 0 ? dict.unlimited : `${v}M`)}
-                onChange={() => {}}
-                onCommit={(v) => patch("speedLimitBps", v * MB)}
+                max={1000}
+                allowDecimal
+                zeroAsEmpty
+                placeholder={dict.unlimited}
+                suffix="MB/s"
+                onCommit={(v) => patch("speedLimitBps", Math.round(v * MB))}
               />
             </Row>
             <Divider />
@@ -774,10 +748,15 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                   borderRadius: "7px",
                   border: "1px solid",
                   borderColor: "divider",
-                  bgcolor: "background.default",
+                  bgcolor: settings.useBrowserHeaders
+                    ? subtleTrackBg(theme)
+                    : "background.default",
+                  opacity: settings.useBrowserHeaders ? 0.5 : 1,
+                  transition: "opacity 120ms ease, background-color 120ms ease",
                 }}
               >
                 <InputBase
+                  disabled={settings.useBrowserHeaders}
                   value={userAgentDraft}
                   placeholder="Mozilla/5.0 ..."
                   onChange={(e) => setUserAgentDraft(e.target.value)}
@@ -793,9 +772,10 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                     bgcolor: "transparent",
                     fontSize: 12,
                     "& input": { p: 0 },
+                    "& input:disabled": { cursor: "not-allowed" },
                   }}
                 />
-                {userAgentDraft && (
+                {userAgentDraft && !settings.useBrowserHeaders && (
                   <IconButton
                     aria-label={dict.reset}
                     onClick={() => {
@@ -1149,13 +1129,120 @@ function StylePreviewCard({
   );
 }
 
+function NumberInput({
+  value,
+  min,
+  max,
+  allowDecimal = false,
+  zeroAsEmpty = false,
+  placeholder,
+  suffix,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  allowDecimal?: boolean;
+  zeroAsEmpty?: boolean;
+  placeholder?: string;
+  suffix?: string;
+  onCommit: (next: number) => void;
+}) {
+  const format = (v: number) => (zeroAsEmpty && v === 0 ? "" : String(v));
+  const [draft, setDraft] = useState(() => format(value));
+
+  useEffect(() => {
+    setDraft(format(value));
+  }, [value, zeroAsEmpty]);
+
+  const clampAndCommit = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (zeroAsEmpty) {
+        setDraft("");
+        if (value !== 0) onCommit(0);
+      } else {
+        setDraft(format(value));
+      }
+      return;
+    }
+    const parsed = allowDecimal ? Number.parseFloat(trimmed) : Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed)) {
+      setDraft(format(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, allowDecimal ? Number(parsed.toFixed(2)) : Math.round(parsed)));
+    setDraft(format(clamped));
+    if (clamped !== value) onCommit(clamped);
+  };
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        width: 120,
+        height: 28,
+        px: 1.1,
+        gap: 0.5,
+        borderRadius: "7px",
+        border: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.default",
+        "&:focus-within": { borderColor: "primary.main" },
+      }}
+    >
+      <InputBase
+        type="text"
+        value={draft}
+        placeholder={placeholder}
+        inputProps={{
+          inputMode: allowDecimal ? "decimal" : "numeric",
+          className: "tabular",
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => clampAndCommit(draft)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            clampAndCommit(draft);
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "Escape") {
+            setDraft(format(value));
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const base = Number.parseFloat(draft);
+            const curr = Number.isFinite(base) ? base : value;
+            const delta = e.key === "ArrowUp" ? 1 : -1;
+            const next = Math.min(max, Math.max(min, Math.round(curr + delta)));
+            setDraft(format(next));
+            if (next !== value) onCommit(next);
+          }
+        }}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          bgcolor: "transparent",
+          fontSize: 12,
+          "& input": { p: 0 },
+        }}
+      />
+      {suffix && (
+        <Typography
+          sx={{ fontSize: 11, color: "text.secondary", flexShrink: 0 }}
+        >
+          {suffix}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
 function Row({
   label,
-  tall = false,
   children,
 }: {
   label: string;
-  tall?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -1164,8 +1251,7 @@ function Row({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        minHeight: tall ? 54 : 44,
-        py: tall ? 0.5 : 0,
+        minHeight: 44,
         gap: 2,
       }}
     >

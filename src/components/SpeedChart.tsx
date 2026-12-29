@@ -1,5 +1,5 @@
 import { alpha, Box, Typography, useTheme } from "@mui/material";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatSpeed } from "../lib/format";
 import type { SpeedSample } from "../types";
 
@@ -7,6 +7,7 @@ interface SpeedChartProps {
   samples: SpeedSample[];
   live?: boolean;
   height?: number;
+  fill?: boolean;
   netLabel: string;
   diskLabel: string;
 }
@@ -39,6 +40,7 @@ export function SpeedChart({
   samples,
   live = false,
   height = 88,
+  fill = false,
   netLabel,
   diskLabel,
 }: SpeedChartProps) {
@@ -47,25 +49,33 @@ export function SpeedChart({
   const gradId = useId();
   const diskGradId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(444);
+  const [size, setSize] = useState({ width: 444, height });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const update = () => {
-      const next = Math.round(el.clientWidth);
-      if (next > 40) setWidth(next);
+      const nextW = Math.round(el.clientWidth);
+      const nextH = fill ? Math.round(el.clientHeight) : height;
+      setSize((prev) => {
+        const w = nextW > 40 ? nextW : prev.width;
+        const h = nextH > 40 ? nextH : prev.height;
+        if (prev.width === w && prev.height === h) return prev;
+        return { width: w, height: h };
+      });
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [fill, height]);
 
+  const width = size.width;
+  const chartHeight = fill ? size.height : height;
   const padTop = 18;
   const padBottom = 4;
-  const plotH = Math.max(24, height - padTop - padBottom);
+  const plotH = Math.max(24, chartHeight - padTop - padBottom);
 
   const { slots, maxScale, barWidth, barGap, startOffset } = useMemo(() => {
     const count = live ? LIVE_SLOTS : Math.max(samples.length, 1);
@@ -155,7 +165,9 @@ export function SpeedChart({
       sx={{
         position: "relative",
         width: "100%",
-        height,
+        height: fill ? "100%" : height,
+        minHeight: fill ? 72 : undefined,
+        flex: fill ? 1 : undefined,
         overflow: "hidden",
       }}
     >
@@ -223,7 +235,7 @@ export function SpeedChart({
 
       <svg
         width={width}
-        height={height}
+        height={chartHeight}
         style={{ display: "block", overflow: "visible" }}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}

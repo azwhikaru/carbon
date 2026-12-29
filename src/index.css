@@ -161,15 +161,15 @@ textarea,
 
 @keyframes carbon-verify-hop {
   0% {
-    color: inherit;
+    color: currentColor;
     transform: translateY(0);
   }
   42% {
-    color: #22c55e;
-    transform: translateY(-4.5px);
+    color: var(--verify-pass, #22c55e);
+    transform: translateY(-4px);
   }
   100% {
-    color: #22c55e;
+    color: var(--verify-pass, #22c55e);
     transform: translateY(0);
   }
 }

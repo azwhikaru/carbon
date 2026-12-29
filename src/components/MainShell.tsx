@@ -1,4 +1,4 @@
-import { Box, Snackbar } from "@mui/material";
+import { Box, Button, Dialog, Snackbar, Typography } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { api, onProgress, onTasksChanged, onTaskUpdated } from "../lib/api";
@@ -57,6 +57,7 @@ export default function MainShell({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [newDialog, setNewDialog] = useState<NewDialogState | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showError = useCallback((err: unknown) => {
@@ -331,9 +332,14 @@ export default function MainShell({
   );
 
   const handleClearVisible = useCallback(() => {
+    if (filteredTasks.length === 0) return;
+    setClearConfirmOpen(true);
+  }, [filteredTasks.length]);
+
+  const handleConfirmClear = useCallback(() => {
     const ids = filteredTasks.map((t) => t.id);
-    if (ids.length === 0) return;
-    handleBatchDelete(ids, false);
+    setClearConfirmOpen(false);
+    if (ids.length > 0) handleBatchDelete(ids, false);
   }, [filteredTasks, handleBatchDelete]);
 
   useEffect(() => {
@@ -342,7 +348,8 @@ export default function MainShell({
       const mod = e.ctrlKey || e.metaKey;
 
       if (e.key === "Escape") {
-        if (newDialog) setNewDialog(null);
+        if (clearConfirmOpen) setClearConfirmOpen(false);
+        else if (newDialog) setNewDialog(null);
         else if (selectedIds.size > 0) handleClearSelection();
         else if (view === "settings") handleViewChange("all");
         else if (search) setSearch("");
@@ -368,7 +375,7 @@ export default function MainShell({
         return;
       }
 
-      if (inInput || newDialog || view === "settings") return;
+      if (inInput || newDialog || clearConfirmOpen || view === "settings") return;
 
       if (mod && e.key.toLowerCase() === "a") {
         e.preventDefault();
@@ -439,6 +446,7 @@ export default function MainShell({
     anchorId,
     selectedActiveCount,
     newDialog,
+    clearConfirmOpen,
     view,
     search,
     dict.fileMissing,
@@ -594,6 +602,64 @@ export default function MainShell({
           onSubmit={handleAddDownload}
         />
       )}
+
+      <Dialog
+        open={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        maxWidth={false}
+        slotProps={{ paper: { sx: { width: 310, p: 2.25 } } }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1.5,
+            mb: 2,
+          }}
+        >
+          <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
+            {view === "completed"
+              ? dict.confirmClearCompleted
+              : dict.confirmClearAll}
+          </Typography>
+          <Typography
+            className="tabular"
+            sx={{
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: "text.secondary",
+              px: 0.85,
+              py: 0.15,
+              borderRadius: "6px",
+              bgcolor: "action.hover",
+              flexShrink: 0,
+            }}
+          >
+            {filteredTasks.length}
+          </Typography>
+        </Box>
+        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => setClearConfirmOpen(false)}
+            sx={{ height: 30, px: 1.75, fontSize: 12 }}
+          >
+            {dict.cancel}
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            size="small"
+            autoFocus
+            onClick={handleConfirmClear}
+            sx={{ height: 30, px: 1.75, fontSize: 12 }}
+          >
+            {dict.clearAction}
+          </Button>
+        </Box>
+      </Dialog>
 
       <Snackbar
         open={toast !== null}
