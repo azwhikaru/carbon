@@ -1,0 +1,67 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import type {
+  AddTaskRequest,
+  AppSettings,
+  BridgeConfirmPayload,
+  DownloadTask,
+  ProbeResult,
+  ProgressTick,
+  RuntimeStatus,
+} from "../types";
+
+export const api = {
+  listTasks: () => invoke<DownloadTask[]>("list_tasks"),
+  probeUrl: (url: string, headers?: Record<string, string>) =>
+    invoke<ProbeResult>("probe_url", { url, headers }),
+  addDownload: (req: AddTaskRequest) =>
+    invoke<DownloadTask>("add_download", { req }),
+  pauseDownload: (id: string) => invoke<void>("pause_download", { id }),
+  resumeDownload: (id: string) => invoke<void>("resume_download", { id }),
+  retryDownload: (id: string) => invoke<void>("retry_download", { id }),
+  deleteDownload: (id: string, deleteFile: boolean) =>
+    invoke<void>("delete_download", { id, deleteFile }),
+  pauseAll: () => invoke<void>("pause_all"),
+  resumeAll: () => invoke<void>("resume_all"),
+  clearCompleted: () => invoke<void>("clear_completed"),
+  getSettings: () => invoke<AppSettings>("get_settings"),
+  updateSettings: (settings: AppSettings) =>
+    invoke<AppSettings>("update_settings", { settings }),
+  openTaskFile: (id: string) => invoke<void>("open_task_file", { id }),
+  revealTaskFile: (id: string) => invoke<void>("reveal_task_file", { id }),
+  getRuntimeStatus: () => invoke<RuntimeStatus>("get_runtime_status"),
+  hideToTray: () => invoke<void>("window_hide_to_tray"),
+  pickFolder: async (defaultPath?: string): Promise<string | null> => {
+    const res = await open({
+      directory: true,
+      multiple: false,
+      defaultPath,
+    });
+    return typeof res === "string" ? res : null;
+  },
+};
+
+export function onProgress(
+  handler: (ticks: ProgressTick[]) => void
+): Promise<UnlistenFn> {
+  return listen<ProgressTick[]>("download:progress", (e) => handler(e.payload));
+}
+
+export function onTaskUpdated(
+  handler: (task: DownloadTask) => void
+): Promise<UnlistenFn> {
+  return listen<DownloadTask>("download:updated", (e) => handler(e.payload));
+}
+
+export function onTasksChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen<null>("download:changed", () => handler());
+}
+
+export function onBridgeConfirm(
+  handler: (payload: BridgeConfirmPayload) => void
+): Promise<UnlistenFn> {
+  return listen<BridgeConfirmPayload>("bridge:confirm", (e) =>
+    handler(e.payload)
+  );
+}

@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { DownloadList } from "./components/DownloadList";
+import { NewTaskDialog } from "./components/NewTaskDialog";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { StatusBar } from "./components/StatusBar";
+import { TitleBar } from "./components/TitleBar";
+import { TopBar } from "./components/TopBar";
+import { getDict, resolveLang } from "./i18n";
+import {
+  api,
+  onBridgeConfirm,
+  onProgress,
+  onTasksChanged,
+  onTaskUpdated,
+} from "./lib/api";
+import { isHttpUrl } from "./lib/format";
+import type {
+  AddTaskRequest,
+  AppSettings,
+  DownloadTask,
+  FilterTab,
+} from "./types";
+
+const QUICK_LIMITS = [
+  0,
+  2 * 1024 * 1024,
+  5 * 1024 * 1024,
+  10 * 1024 * 1024,
+];
+
+interface NewDialogState {
+  url?: string;
+  filename?: string;
+  headers?: Record<string, string>;
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  downloadDir: "",
+  segments: 8,
+  maxConcurrent: 3,
+  speedLimitBps: 0,
+  closeToTray: true,
+  startMinimized: false,
+  autoStart: false,
+  confirmBrowserDownloads: false,
+  theme: "system",
+  language: "auto",
+};
+
+export default function App() {
+  const [tasks, setTasks] = useState<DownloadTask[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [platform, setPlatform] = useState("windows");
+  const [browserConnected, setBrowserConnected] = useState(false);
+
+  const [tab, setTab] = useState<FilterTab>("all");
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [newDialog, setNewDialog] = useState<NewDialogState | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const dict = useMemo(
+    () => getDict(resolveLang(settings.language)),
+    [settings.language]
+  );
+
+  // Sync theme attribute with preference + OS setting
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const resolved =
+        settings.theme === "system"
+          ? mq.matches
+            ? "dark"
+            : "light"
+          : settings.theme;
+      document.documentElement.setAttribute("data-theme", resolved);
+    };
+    apply();
+    if (settings.theme === "system") {
+      mq.addEventListener("change", apply);
+      return () => mq.removeEventListener("change", apply);
+    }
+  }, [settings.theme]);
+
+  const refreshTasks = useCallback(async () => {
+    try {
+      const list = await api.listTasks();
+      setTasks(list);
+    } catch {
+      // ignore during startup
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const status = await api.getRuntimeStatus();
+      setPlatform(status.platform);
+      setBrowserConnected(status.browserConnected);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Initial load + event subscriptions
+  useEffect(() => {
+    void refreshTasks();
+    void refreshStatus();
+    api
+      .getSettings()
+      .then((s) => setSettings(s))
+      .catch(() => {});
+
+    const statusTimer = window.setInterval(() => {
+      void refreshStatus();
+    }, 10_000);
+
+    const unlisteners: (() => void)[] = [];
+    let cancelled = false;
+
+    const attach = <T extends () => void>(promise: Promise<T>) => {
+      promise
+        .then((fn) => {
+          if (cancelled) fn();
+          else unlisteners.push(fn);
+        })
+        .catch(() => {});
+    };
+
+    attach(
+      onProgress((ticks) => {
+        if (ticks.length === 0) return;
+        const map = new Map(ticks.map((t) => [t.id, t]));
+        setTasks((prev) =>
+          prev.map((task) => {
+            const tick = map.get(task.id);
+            if (!tick) return task;
+            return {
+              ...task,
+              downloaded: tick.downloaded,
+              totalSize: tick.totalSize,
+              speed: tick.speed,
+              eta: tick.eta,
+              segments: tick.segments,
+            };
+          })
+        );
+      })
+    );
+
+    attach(
+      onTaskUpdated((updated) => {
+        setTasks((prev) => {
+          const idx = prev.findIndex((t) => t.id === updated.id);
+          if (idx === -1) return [updated, ...prev];
+          const copy = prev.slice();
+          copy[idx] = updated;
+          return copy;
+        });
+      })
+    );
+
+    attach(
+      onTasksChanged(() => {
+        void refreshTasks();
+      })
+    );
+
+    attach(
+      onBridgeConfirm((payload) => {
+        setNewDialog({
+          url: payload.url,
+          filename: payload.filename || undefined,
+          headers: payload.headers,
+        });
+      })
+    );
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(statusTimer);
+      for (const fn of unlisteners) fn();
+    };
+  }, [refreshTasks, refreshStatus]);
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let completed = 0;
+    for (const t of tasks) {
+      if (t.status === "completed") completed++;
+      else active++;
+    }
+    return { all: tasks.length, active, completed };
+  }, [tasks]);
+
+  const { downloadingCount, pausedCount, totalSpeed } = useMemo(() => {
+    let dl = 0;
+    let paused = 0;
+    let speed = 0;
+    for (const t of tasks) {
+      if (t.status === "downloading" || t.status === "queued") {
+        dl++;
+        speed += t.speed || 0;
+      } else if (t.status === "paused") {
+        paused++;
+      }
+    }
+    return { downloadingCount: dl, pausedCount: paused, totalSpeed: speed };
+  }, [tasks]);
+
+  const filteredTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (tab === "active" && t.status === "completed") return false;
+      if (tab === "completed" && t.status !== "completed") return false;
+      if (q && !t.filename.toLowerCase().includes(q) && !t.url.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [tasks, tab, search]);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (e.key === "Escape") {
+        if (newDialog) setNewDialog(null);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (searchOpen) {
+          setSearch("");
+          setSearchOpen(false);
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setNewDialog({});
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchOpen(true);
+        return;
+      }
+
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+
+      if (inInput || newDialog || settingsOpen) return;
+
+      if (mod && e.key.toLowerCase() === "v") {
+        navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (text && isHttpUrl(text)) {
+              setNewDialog({ url: text.trim() });
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (filteredTasks.length === 0) return;
+        const idx = filteredTasks.findIndex((t) => t.id === selectedId);
+        const nextIdx =
+          e.key === "ArrowDown"
+            ? Math.min(filteredTasks.length - 1, idx + 1)
+            : Math.max(0, idx <= 0 ? 0 : idx - 1);
+        setSelectedId(filteredTasks[nextIdx].id);
+        return;
+      }
+
+      if (!selectedId) return;
+      const current = filteredTasks.find((t) => t.id === selectedId);
+      if (!current) return;
+
+      if (e.key === " ") {
+        e.preventDefault();
+        if (current.status === "downloading" || current.status === "queued") {
+          void api.pauseDownload(current.id);
+        } else if (current.status === "paused" || current.status === "error") {
+          void api.resumeDownload(current.id);
+        }
+      } else if (e.key === "Enter" && current.status === "completed") {
+        void api.openTaskFile(current.id);
+      } else if (e.key === "Delete") {
+        void api.deleteDownload(current.id, false);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [filteredTasks, selectedId, newDialog, settingsOpen, searchOpen]);
+
+  // Drag & drop URL support
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const raw =
+      e.dataTransfer.getData("text/uri-list") ||
+      e.dataTransfer.getData("text/plain");
+    if (raw) {
+      const first = raw.split(/\r?\n/).find((l) => l && !l.startsWith("#"));
+      if (first && isHttpUrl(first)) {
+        setNewDialog({ url: first.trim() });
+      }
+    }
+  };
+
+  const handleAddDownload = async (req: AddTaskRequest) => {
+    await api.addDownload(req);
+    await refreshTasks();
+  };
+
+  const handleSaveSettings = async (next: AppSettings) => {
+    const saved = await api.updateSettings(next);
+    setSettings(saved);
+  };
+
+  const handleCycleSpeedLimit = async () => {
+    const idx = QUICK_LIMITS.indexOf(settings.speedLimitBps);
+    const nextBps = QUICK_LIMITS[(idx + 1) % QUICK_LIMITS.length];
+    await handleSaveSettings({ ...settings, speedLimitBps: nextBps });
+  };
+
+  return (
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden"
+      style={{ background: "var(--bg)", color: "var(--text)" }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+    >
+      <TitleBar
+        platform={platform}
+        dict={dict}
+        onHide={() => void api.hideToTray()}
+      />
+
+      <TopBar
+        tab={tab}
+        onTabChange={setTab}
+        counts={counts}
+        search={search}
+        searchOpen={searchOpen}
+        onSearchOpen={setSearchOpen}
+        onSearchChange={setSearch}
+        onOpenNew={() => setNewDialog({})}
+        onOpenSettings={() => setSettingsOpen(true)}
+        dict={dict}
+      />
+
+      <DownloadList
+        tasks={filteredTasks}
+        selectedId={selectedId}
+        dict={dict}
+        onSelect={setSelectedId}
+        onOpenNew={() => setNewDialog({})}
+        onPause={(id) => void api.pauseDownload(id)}
+        onResume={(id) => void api.resumeDownload(id)}
+        onRetry={(id) => void api.retryDownload(id)}
+        onOpen={(id) => void api.openTaskFile(id)}
+        onReveal={(id) => void api.revealTaskFile(id)}
+        onDelete={(id, deleteFile) => void api.deleteDownload(id, deleteFile)}
+      />
+
+      <StatusBar
+        totalSpeed={totalSpeed}
+        activeCount={downloadingCount}
+        pausedCount={pausedCount}
+        completedCount={counts.completed}
+        speedLimitBps={settings.speedLimitBps}
+        browserConnected={browserConnected}
+        dict={dict}
+        onPauseAll={() => void api.pauseAll()}
+        onResumeAll={() => void api.resumeAll()}
+        onClearCompleted={() => void api.clearCompleted()}
+        onCycleSpeedLimit={() => void handleCycleSpeedLimit()}
+      />
+
+      {newDialog && (
+        <NewTaskDialog
+          initialUrl={newDialog.url}
+          initialFilename={newDialog.filename}
+          initialHeaders={newDialog.headers}
+          defaultDir={settings.downloadDir}
+          dict={dict}
+          onClose={() => setNewDialog(null)}
+          onSubmit={handleAddDownload}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          dict={dict}
+          onClose={() => setSettingsOpen(false)}
+          onSave={handleSaveSettings}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,92 @@
+export type TaskStatus =
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "completed"
+  | "error";
+
+export interface SegmentState {
+  id: number;
+  start: number;
+  end: number;
+  downloaded: number;
+}
+
+export interface DownloadTask {
+  id: string;
+  url: string;
+  finalUrl: string;
+  filename: string;
+  saveDir: string;
+  filePath: string;
+  tempPath: string;
+  totalSize: number | null;
+  downloaded: number;
+  speed: number;
+  eta: number | null;
+  status: TaskStatus;
+  supportsRange: boolean;
+  etag: string | null;
+  lastModified: string | null;
+  mime: string | null;
+  headers: Record<string, string>;
+  segments: SegmentState[];
+  error: string | null;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export interface AddTaskRequest {
+  url: string;
+  filename?: string;
+  saveDir?: string;
+  headers?: Record<string, string>;
+  autoStart?: boolean;
+}
+
+export interface ProbeResult {
+  finalUrl: string;
+  filename: string;
+  totalSize: number | null;
+  supportsRange: boolean;
+  etag: string | null;
+  lastModified: string | null;
+  mime: string | null;
+}
+
+export interface AppSettings {
+  downloadDir: string;
+  segments: number;
+  maxConcurrent: number;
+  speedLimitBps: number;
+  closeToTray: boolean;
+  startMinimized: boolean;
+  autoStart: boolean;
+  confirmBrowserDownloads: boolean;
+  theme: "system" | "light" | "dark";
+  language: "auto" | "zh" | "en";
+}
+
+export interface ProgressTick {
+  id: string;
+  downloaded: number;
+  totalSize: number | null;
+  speed: number;
+  eta: number | null;
+  segments: SegmentState[];
+}
+
+export interface RuntimeStatus {
+  platform: string;
+  browserConnected: boolean;
+}
+
+export interface BridgeConfirmPayload {
+  url: string;
+  filename: string | null;
+  headers: Record<string, string>;
+  totalSize: number | null;
+  mime: string | null;
+}
+
+export type FilterTab = "all" | "active" | "completed";
