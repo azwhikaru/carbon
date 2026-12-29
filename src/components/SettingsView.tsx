@@ -20,12 +20,15 @@ import {
 } from "@mui/material";
 import { useEffect, useState } from "react";
 import type { Dict } from "../i18n";
-import { api } from "../lib/api";
+import { api, onTaskUpdated } from "../lib/api";
+import { formatBytes, formatDuration, formatSpeed } from "../lib/format";
 import { AppleSwitch, subtleTrackBg } from "../theme";
 import type {
   AppSettings,
   CategoryMethod,
   CategoryRule,
+  GlobalStats,
+  HeaderOverride,
   ProgressStyle,
   ProxyMode,
   VerifyEffect,
@@ -37,7 +40,7 @@ interface SettingsViewProps {
   onChange: (next: AppSettings) => Promise<string | null>;
 }
 
-type SettingsTab = "general" | "categories" | "proxy" | "appearance";
+type SettingsTab = "general" | "categories" | "proxy" | "appearance" | "stats";
 
 const MB = 1024 * 1024;
 
@@ -84,6 +87,43 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
   useEffect(() => {
     setRulesDraft(settings.categoryRules);
   }, [settings.categoryRules]);
+
+  // Local draft for custom header overrides
+  const [headersDraft, setHeadersDraft] = useState<HeaderOverride[]>(
+    settings.headerOverrides ?? []
+  );
+  useEffect(() => {
+    setHeadersDraft(settings.headerOverrides ?? []);
+  }, [settings.headerOverrides]);
+
+  // Lifetime statistics panel data
+  const [globalStats, setGlobalStats] = useState<GlobalStats | null>(null);
+  useEffect(() => {
+    if (tab !== "stats") return;
+    let cancelled = false;
+    const load = () => {
+      api
+        .getGlobalStats()
+        .then((s) => {
+          if (!cancelled) setGlobalStats(s);
+        })
+        .catch(() => {});
+    };
+    load();
+    let unlisten: (() => void) | undefined;
+    onTaskUpdated((updated) => {
+      if (updated.status === "completed") load();
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [tab]);
 
   const patch = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
     void onChange({ ...settings, [key]: val });
@@ -172,11 +212,52 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
     commitRules(rulesDraft.filter((r) => r.id !== id));
   };
 
+  const commitHeaders = (nextHeaders: HeaderOverride[]) => {
+    setHeadersDraft(nextHeaders);
+    patch("headerOverrides", nextHeaders);
+  };
+
+  const addHeaderOverride = () => {
+    const next: HeaderOverride = {
+      id: `hdr-${Date.now()}`,
+      name: "",
+      value: "",
+      enabled: true,
+    };
+    commitHeaders([...headersDraft, next]);
+  };
+
+  const updateHeaderOverride = (
+    id: string,
+    patchField: Partial<HeaderOverride>,
+    commitNow = false
+  ) => {
+    const next = headersDraft.map((h) =>
+      h.id === id ? { ...h, ...patchField } : h
+    );
+    setHeadersDraft(next);
+    if (commitNow) patch("headerOverrides", next);
+  };
+
+  const removeHeaderOverride = (id: string) => {
+    commitHeaders(headersDraft.filter((h) => h.id !== id));
+  };
+
+  const handleResetStats = async () => {
+    try {
+      const next = await api.resetGlobalStats();
+      setGlobalStats(next);
+    } catch {
+      // ignore
+    }
+  };
+
   const tabs: { key: SettingsTab; label: string }[] = [
     { key: "general", label: dict.tabGeneral },
     { key: "categories", label: dict.tabCategories },
     { key: "proxy", label: dict.tabNetwork },
     { key: "appearance", label: dict.tabAppearance },
+    { key: "stats", label: dict.tabStats },
   ];
 
   const priorityList: CategoryMethod[] =
@@ -748,15 +829,10 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                   borderRadius: "7px",
                   border: "1px solid",
                   borderColor: "divider",
-                  bgcolor: settings.useBrowserHeaders
-                    ? subtleTrackBg(theme)
-                    : "background.default",
-                  opacity: settings.useBrowserHeaders ? 0.5 : 1,
-                  transition: "opacity 120ms ease, background-color 120ms ease",
+                  bgcolor: "background.default",
                 }}
               >
                 <InputBase
-                  disabled={settings.useBrowserHeaders}
                   value={userAgentDraft}
                   placeholder="Mozilla/5.0 ..."
                   onChange={(e) => setUserAgentDraft(e.target.value)}
@@ -772,10 +848,9 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                     bgcolor: "transparent",
                     fontSize: 12,
                     "& input": { p: 0 },
-                    "& input:disabled": { cursor: "not-allowed" },
                   }}
                 />
-                {userAgentDraft && !settings.useBrowserHeaders && (
+                {userAgentDraft && (
                   <IconButton
                     aria-label={dict.reset}
                     onClick={() => {
@@ -789,6 +864,69 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                 )}
               </Box>
             </Row>
+
+            <Divider />
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                height: 44,
+              }}
+            >
+              <Typography sx={{ fontSize: 12.5, fontWeight: 500 }}>
+                {dict.headerOverrides}
+              </Typography>
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={addHeaderOverride}
+                startIcon={<AddRounded sx={{ fontSize: "15px !important" }} />}
+                sx={{
+                  height: 26,
+                  px: 1.1,
+                  fontSize: 11.5,
+                  "& .MuiButton-startIcon": { mr: 0.3, ml: -0.2 },
+                }}
+              >
+                {dict.add}
+              </Button>
+            </Box>
+
+            {headersDraft.length > 0 && (
+              <Box sx={{ pb: 1.5 }}>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "150px 1fr 34px 28px",
+                    gap: 1,
+                    pb: 0.75,
+                  }}
+                >
+                  <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                    {dict.headerName}
+                  </Typography>
+                  <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                    {dict.headerValue}
+                  </Typography>
+                  <Box />
+                  <Box />
+                </Box>
+                <Stack spacing={0.75}>
+                  {headersDraft.map((rule) => (
+                    <HeaderOverrideRow
+                      key={rule.id}
+                      rule={rule}
+                      onChange={(p, commitNow) =>
+                        updateHeaderOverride(rule.id, p, commitNow)
+                      }
+                      onCommit={() => commitHeaders(headersDraft)}
+                      onRemove={() => removeHeaderOverride(rule.id)}
+                    />
+                  ))}
+                </Stack>
+              </Box>
+            )}
           </Box>
         )}
 
@@ -877,7 +1015,319 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
             </Box>
           </Box>
         )}
+
+        {tab === "stats" && (
+          <Box sx={{ width: "100%", pt: 0.5 }}>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: 1.25,
+              }}
+            >
+              <HeroStatCard
+                label={dict.totalFiles}
+                value={globalStats ? String(globalStats.totalFiles) : "0"}
+                bg={subtleTrackBg(theme)}
+              />
+              <HeroStatCard
+                label={dict.totalSize}
+                value={
+                  globalStats && globalStats.totalBytes > 0
+                    ? formatBytes(globalStats.totalBytes)
+                    : "—"
+                }
+                bg={subtleTrackBg(theme)}
+              />
+            </Box>
+
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                gap: 1.25,
+                mt: 1.25,
+              }}
+            >
+              <RecordStatCard
+                label={dict.largestFile}
+                value={
+                  globalStats && globalStats.largestFileBytes > 0
+                    ? formatBytes(globalStats.largestFileBytes)
+                    : "—"
+                }
+                file={globalStats?.largestFileName || ""}
+                bg={subtleTrackBg(theme)}
+              />
+              <RecordStatCard
+                label={dict.peakSpeed}
+                value={
+                  globalStats && globalStats.peakSpeedBps > 0
+                    ? formatSpeed(globalStats.peakSpeedBps)
+                    : "—"
+                }
+                file={globalStats?.peakSpeedFile || ""}
+                accent="primary.main"
+                bg={subtleTrackBg(theme)}
+              />
+              <RecordStatCard
+                label={dict.longestDuration}
+                value={
+                  globalStats && globalStats.longestDurationMs > 0
+                    ? formatDuration(globalStats.longestDurationMs)
+                    : "—"
+                }
+                file={globalStats?.longestDurationFile || ""}
+                bg={subtleTrackBg(theme)}
+              />
+            </Box>
+
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                gap: 1.25,
+                mt: 1.25,
+              }}
+            >
+              <RecordStatCard
+                label={dict.avgSpeed}
+                value={
+                  globalStats &&
+                  globalStats.totalDurationMs > 0 &&
+                  globalStats.totalBytes > 0
+                    ? formatSpeed(
+                        Math.round(
+                          (globalStats.totalBytes * 1000) /
+                            globalStats.totalDurationMs
+                        )
+                      )
+                    : "—"
+                }
+                bg={subtleTrackBg(theme)}
+              />
+              <RecordStatCard
+                label={dict.peakDisk}
+                value={
+                  globalStats && globalStats.peakDiskBps > 0
+                    ? formatSpeed(globalStats.peakDiskBps)
+                    : "—"
+                }
+                accent="success.main"
+                bg={subtleTrackBg(theme)}
+              />
+              <RecordStatCard
+                label={dict.totalDuration}
+                value={
+                  globalStats && globalStats.totalDurationMs > 0
+                    ? formatDuration(globalStats.totalDurationMs)
+                    : "—"
+                }
+                bg={subtleTrackBg(theme)}
+              />
+            </Box>
+
+            <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 1.75 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!globalStats || globalStats.totalFiles === 0}
+                onClick={() => void handleResetStats()}
+                sx={{ height: 28, px: 1.5, fontSize: 12 }}
+              >
+                {dict.reset}
+              </Button>
+            </Box>
+          </Box>
+        )}
       </Box>
+    </Box>
+  );
+}
+
+function HeroStatCard({
+  label,
+  value,
+  bg,
+}: {
+  label: string;
+  value: string;
+  bg: string;
+}) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.65,
+        p: 1.75,
+        borderRadius: "10px",
+        bgcolor: bg,
+      }}
+    >
+      <Typography sx={{ fontSize: 11.5, color: "text.secondary", lineHeight: 1 }}>
+        {label}
+      </Typography>
+      <Typography
+        className="tabular"
+        noWrap
+        sx={{
+          fontSize: 24,
+          fontWeight: 600,
+          letterSpacing: "-0.025em",
+          color: "text.primary",
+          lineHeight: 1.15,
+        }}
+      >
+        {value}
+      </Typography>
+    </Box>
+  );
+}
+
+function RecordStatCard({
+  label,
+  value,
+  file,
+  accent,
+  bg,
+}: {
+  label: string;
+  value: string;
+  file?: string;
+  accent?: string;
+  bg: string;
+}) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.45,
+        p: 1.5,
+        borderRadius: "10px",
+        bgcolor: bg,
+        minWidth: 0,
+      }}
+    >
+      <Typography sx={{ fontSize: 11, color: "text.secondary", lineHeight: 1 }}>
+        {label}
+      </Typography>
+      <Typography
+        className="tabular"
+        noWrap
+        sx={{
+          fontSize: 16,
+          fontWeight: 600,
+          letterSpacing: "-0.015em",
+          color: accent || "text.primary",
+          lineHeight: 1.25,
+        }}
+      >
+        {value}
+      </Typography>
+      {file !== undefined && (
+        <Tooltip title={file}>
+          <Typography
+            noWrap
+            sx={{
+              fontSize: 11,
+              color: "text.secondary",
+              opacity: file ? 0.85 : 0,
+              lineHeight: 1.2,
+              minHeight: 13,
+            }}
+          >
+            {file || " "}
+          </Typography>
+        </Tooltip>
+      )}
+    </Box>
+  );
+}
+
+function HeaderOverrideRow({
+  rule,
+  onChange,
+  onCommit,
+  onRemove,
+}: {
+  rule: HeaderOverride;
+  onChange: (patch: Partial<HeaderOverride>, commitNow?: boolean) => void;
+  onCommit: () => void;
+  onRemove: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "150px 1fr 34px 28px",
+        alignItems: "center",
+        gap: 1,
+        opacity: rule.enabled ? 1 : 0.55,
+        transition: "opacity 120ms ease",
+      }}
+    >
+      <InputBase
+        value={rule.name}
+        placeholder="Referer"
+        inputProps={{ spellCheck: false }}
+        onChange={(e) => onChange({ name: e.target.value })}
+        onBlur={onCommit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            onCommit();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        sx={{
+          height: 30,
+          px: 1.1,
+          borderRadius: "7px",
+          border: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.default",
+          fontSize: 12,
+          fontFamily: "ui-monospace, Consolas, monospace",
+          "& input::placeholder": { fontFamily: theme.typography.fontFamily },
+        }}
+      />
+      <InputBase
+        value={rule.value}
+        placeholder="https://..."
+        inputProps={{ spellCheck: false }}
+        onChange={(e) => onChange({ value: e.target.value })}
+        onBlur={onCommit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            onCommit();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        sx={{
+          height: 30,
+          px: 1.1,
+          borderRadius: "7px",
+          border: "1px solid",
+          borderColor: "divider",
+          bgcolor: "background.default",
+          fontSize: 12,
+          fontFamily: "ui-monospace, Consolas, monospace",
+          "& input::placeholder": { fontFamily: theme.typography.fontFamily },
+        }}
+      />
+      <AppleSwitch
+        checked={rule.enabled}
+        onChange={(_, v) => onChange({ enabled: v }, true)}
+        inputProps={{ "aria-label": rule.name || "Header" }}
+      />
+      <IconButton
+        onClick={onRemove}
+        sx={{ width: 28, height: 28, color: "text.secondary" }}
+      >
+        <CloseRounded sx={{ fontSize: 14 }} />
+      </IconButton>
     </Box>
   );
 }

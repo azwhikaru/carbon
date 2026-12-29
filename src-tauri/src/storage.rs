@@ -1,4 +1,4 @@
-use crate::models::{AppSettings, DownloadTask, TaskStatus};
+use crate::models::{AppSettings, DownloadTask, GlobalStats, TaskStatus};
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -43,6 +43,18 @@ impl Storage {
         self.data_dir.join("settings.json")
     }
 
+    fn stats_path(&self) -> PathBuf {
+        self.data_dir.join("stats.json")
+    }
+
+    pub fn load_stats(&self) -> Option<GlobalStats> {
+        load_json_with_backup(&self.stats_path())
+    }
+
+    pub fn save_stats(&self, stats: &GlobalStats) -> io::Result<()> {
+        save_json_atomic(&self.stats_path(), stats)
+    }
+
     pub fn load_tasks(&self) -> Vec<DownloadTask> {
         let mut tasks: Vec<DownloadTask> = load_json_with_backup(&self.tasks_path()).unwrap_or_default();
         for task in &mut tasks {
@@ -73,6 +85,8 @@ impl Storage {
         settings.user_agent = settings.user_agent.trim().to_string();
         settings.category_priority =
             crate::engine::classify::normalize_category_priority(settings.category_priority);
+        settings.header_overrides =
+            crate::engine::normalize_header_overrides(settings.header_overrides);
         if settings.download_dir.trim().is_empty() {
             settings.download_dir = default_download_dir().to_string_lossy().to_string();
         }

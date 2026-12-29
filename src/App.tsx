@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   classifyBySignature: true,
   categoryPriority: ["extension", "mime", "signature"],
   categoryRules: [],
+  headerOverrides: [],
 };
 
 function parseRoute() {

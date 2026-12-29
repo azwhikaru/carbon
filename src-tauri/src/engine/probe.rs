@@ -1,4 +1,4 @@
-use crate::models::ProbeResult;
+use crate::models::{HeaderOverride, ProbeResult};
 use percent_encoding::percent_decode_str;
 use reqwest::header::{
     HeaderMap, HeaderName, HeaderValue, ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION,
@@ -54,6 +54,36 @@ pub fn apply_default_user_agent(headers: &mut HashMap<String, String>, configure
         .any(|k| k.trim().eq_ignore_ascii_case("user-agent"));
     if !has_ua && HeaderValue::from_str(trimmed).is_ok() {
         headers.insert("User-Agent".to_string(), trimmed.to_string());
+    }
+}
+
+pub fn apply_header_overrides(
+    headers: &mut HashMap<String, String>,
+    overrides: &[HeaderOverride],
+) {
+    for rule in overrides {
+        if !rule.enabled {
+            continue;
+        }
+        let name = rule.name.trim();
+        let value = rule.value.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if BLOCKED_HEADERS.contains(&lower.as_str()) {
+            continue;
+        }
+        if value.contains('\r') || value.contains('\n') {
+            continue;
+        }
+        if HeaderName::from_bytes(lower.as_bytes()).is_err() {
+            continue;
+        }
+        headers.retain(|k, _| !k.trim().eq_ignore_ascii_case(name));
+        if !value.is_empty() && HeaderValue::from_str(value).is_ok() {
+            headers.insert(name.to_string(), value.to_string());
+        }
     }
 }
 

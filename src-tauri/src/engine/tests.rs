@@ -881,3 +881,154 @@ fn user_agent_policy_respects_custom_and_existing_headers() {
     assert_eq!(h2.get("user-agent").map(String::as_str), Some("BrowserUA/99"));
     assert!(!h2.contains_key("User-Agent"));
 }
+
+#[test]
+fn header_overrides_replace_strip_and_filter_blocked() {
+    use crate::engine::probe::apply_header_overrides;
+    use crate::models::HeaderOverride;
+
+    let mut headers = HashMap::new();
+    headers.insert("user-agent".to_string(), "OldUA/1.0".to_string());
+    headers.insert("X-Remove".to_string(), "bye".to_string());
+    headers.insert("X-Keep".to_string(), "stay".to_string());
+
+    let rules = vec![
+        HeaderOverride {
+            id: "1".to_string(),
+            name: "User-Agent".to_string(),
+            value: "NewUA/2.0".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "2".to_string(),
+            name: "Referer".to_string(),
+            value: "https://example.com/".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "3".to_string(),
+            name: "X-Custom".to_string(),
+            value: "abc".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "4".to_string(),
+            name: "X-Disabled".to_string(),
+            value: "nope".to_string(),
+            enabled: false,
+        },
+        HeaderOverride {
+            id: "5".to_string(),
+            name: "x-remove".to_string(),
+            value: "".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "6".to_string(),
+            name: "Host".to_string(),
+            value: "evil.example".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "7".to_string(),
+            name: "Accept-Encoding".to_string(),
+            value: "gzip".to_string(),
+            enabled: true,
+        },
+        HeaderOverride {
+            id: "8".to_string(),
+            name: "Range".to_string(),
+            value: "bytes=0-1".to_string(),
+            enabled: true,
+        },
+    ];
+
+    apply_header_overrides(&mut headers, &rules);
+
+    assert!(!headers.contains_key("user-agent"));
+    assert_eq!(headers.get("User-Agent").map(String::as_str), Some("NewUA/2.0"));
+    assert_eq!(
+        headers.get("Referer").map(String::as_str),
+        Some("https://example.com/")
+    );
+    assert_eq!(headers.get("X-Custom").map(String::as_str), Some("abc"));
+    assert!(!headers.contains_key("X-Disabled"));
+    assert!(!headers.contains_key("X-Remove"));
+    assert_eq!(headers.get("X-Keep").map(String::as_str), Some("stay"));
+    assert!(!headers.contains_key("Host"));
+    assert!(!headers.contains_key("Accept-Encoding"));
+    assert!(!headers.contains_key("Range"));
+}
+
+#[test]
+fn global_stats_records_and_survives_task_deletion() {
+    use crate::models::{GlobalStats, TaskStats};
+
+    let make_done = |id: &str, name: &str, size: u64, peak_net: u64, peak_disk: u64, dur: u64, done_at: i64| {
+        DownloadTask {
+            id: id.to_string(),
+            url: format!("https://example.com/{name}"),
+            final_url: format!("https://example.com/{name}"),
+            filename: name.to_string(),
+            save_dir: "C:\\Downloads".to_string(),
+            file_path: format!("C:\\Downloads\\{name}"),
+            temp_path: format!("C:\\Downloads\\.{id}.carbonpart"),
+            total_size: Some(size),
+            downloaded: size,
+            speed: 0,
+            disk_speed: 0,
+            eta: None,
+            status: TaskStatus::Completed,
+            supports_range: true,
+            etag: None,
+            last_modified: None,
+            mime: None,
+            headers: HashMap::new(),
+            segments: Vec::new(),
+            error: None,
+            created_at: 1000,
+            started_at: Some(1000),
+            completed_at: Some(done_at),
+            filename_locked: false,
+            stats: TaskStats {
+                peak_net_bps: peak_net,
+                avg_net_bps: peak_net / 2,
+                peak_disk_bps: peak_disk,
+                avg_disk_bps: peak_disk / 2,
+                duration_ms: dur,
+                samples: Vec::new(),
+            },
+        }
+    };
+
+    let t1 = make_done("1", "fast-small.bin", 10_000, 5_000, 4_000, 2_000, 3_000);
+    let t2 = make_done("2", "huge-slow.iso", 500_000, 2_000, 9_000, 12_000, 15_000);
+
+    let mut stats = GlobalStats::default();
+    record_completed_task(&mut stats, &t1);
+    record_completed_task(&mut stats, &t2);
+
+    assert_eq!(stats.total_files, 2);
+    assert_eq!(stats.total_bytes, 510_000);
+    assert_eq!(stats.total_duration_ms, 14_000);
+    assert_eq!(stats.largest_file_bytes, 500_000);
+    assert_eq!(stats.largest_file_name, "huge-slow.iso");
+    assert_eq!(stats.peak_speed_bps, 5_000);
+    assert_eq!(stats.peak_speed_file, "fast-small.bin");
+    assert_eq!(stats.longest_duration_ms, 12_000);
+    assert_eq!(stats.longest_duration_file, "huge-slow.iso");
+    assert_eq!(stats.peak_disk_bps, 9_000);
+    assert_eq!(stats.last_completed_at, Some(15_000));
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    storage.save_stats(&stats).unwrap();
+    let reloaded = storage.load_stats().expect("stats.json should reload");
+    assert_eq!(reloaded.total_files, 2);
+    assert_eq!(reloaded.total_bytes, 510_000);
+    assert_eq!(reloaded.largest_file_name, "huge-slow.iso");
+    assert_eq!(reloaded.peak_speed_file, "fast-small.bin");
+    assert_eq!(reloaded.longest_duration_file, "huge-slow.iso");
+    assert_eq!(reloaded.peak_disk_bps, 9_000);
+    assert_eq!(reloaded.last_completed_at, Some(15_000));
+}

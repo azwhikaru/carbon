@@ -129,6 +129,32 @@ pub struct CategoryRule {
     pub extensions: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderOverride {
+    pub id: String,
+    pub name: String,
+    pub value: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GlobalStats {
+    pub total_files: u64,
+    pub total_bytes: u64,
+    pub total_duration_ms: u64,
+    pub largest_file_bytes: u64,
+    pub largest_file_name: String,
+    pub peak_speed_bps: u64,
+    pub peak_speed_file: String,
+    pub longest_duration_ms: u64,
+    pub longest_duration_file: String,
+    pub peak_disk_bps: u64,
+    pub last_completed_at: Option<i64>,
+}
+
 pub fn default_category_rules() -> Vec<CategoryRule> {
     let ext = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect();
     vec![
@@ -230,6 +256,8 @@ pub struct AppSettings {
     pub category_priority: Vec<String>,
     #[serde(default = "default_category_rules")]
     pub category_rules: Vec<CategoryRule>,
+    #[serde(default)]
+    pub header_overrides: Vec<HeaderOverride>,
 }
 
 impl Default for AppSettings {
@@ -261,6 +289,7 @@ impl Default for AppSettings {
             classify_by_signature: true,
             category_priority: default_category_priority(),
             category_rules: default_category_rules(),
+            header_overrides: Vec::new(),
         }
     }
 }

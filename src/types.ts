@@ -23,6 +23,27 @@ export interface CategoryRule {
   extensions: string[];
 }
 
+export interface HeaderOverride {
+  id: string;
+  name: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface GlobalStats {
+  totalFiles: number;
+  totalBytes: number;
+  totalDurationMs: number;
+  largestFileBytes: number;
+  largestFileName: string;
+  peakSpeedBps: number;
+  peakSpeedFile: string;
+  longestDurationMs: number;
+  longestDurationFile: string;
+  peakDiskBps: number;
+  lastCompletedAt: number | null;
+}
+
 export interface SegmentState {
   id: number;
   start: number;
@@ -114,6 +135,7 @@ export interface AppSettings {
   classifyBySignature: boolean;
   categoryPriority: CategoryMethod[];
   categoryRules: CategoryRule[];
+  headerOverrides: HeaderOverride[];
 }
 
 export interface ProgressTick {

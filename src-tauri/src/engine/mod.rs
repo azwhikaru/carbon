@@ -18,13 +18,14 @@ use crate::engine::hls::{is_hls_url_or_mime, run_hls_download};
 use crate::engine::limiter::{SpeedLimiter, SpeedMeter};
 use crate::engine::media::{is_video_page_url, resolve_media_url};
 use crate::engine::probe::{
-    apply_default_user_agent, filename_from_url, probe_url, sanitize_filename, sanitize_headers,
+    apply_default_user_agent, apply_header_overrides, filename_from_url, probe_url,
+    sanitize_filename, sanitize_headers,
 };
 use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
 use crate::engine::writer::{finalize_file, unique_file_path};
 use crate::models::{
-    AddTaskRequest, AppSettings, CategoryRule, DownloadTask, ProbeResult, ProgressTick,
-    SpeedSample, TaskStats, TaskStatus,
+    AddTaskRequest, AppSettings, CategoryRule, DownloadTask, GlobalStats, HeaderOverride,
+    ProbeResult, ProgressTick, SpeedSample, TaskStats, TaskStatus,
 };
 use crate::storage::Storage;
 use reqwest::Client;
@@ -122,6 +123,7 @@ fn snapshot_active_stats(handle: &ActiveHandle, prior: &TaskStats, total_bytes: 
 struct EngineState {
     tasks: Vec<DownloadTask>,
     settings: AppSettings,
+    global_stats: GlobalStats,
     client: Client,
     active: HashMap<String, ActiveHandle>,
     next_run_id: u64,
@@ -209,6 +211,55 @@ pub fn normalize_category_rules(rules: Vec<CategoryRule>) -> Vec<CategoryRule> {
         .collect()
 }
 
+pub fn normalize_header_overrides(rules: Vec<HeaderOverride>) -> Vec<HeaderOverride> {
+    rules
+        .into_iter()
+        .map(|r| HeaderOverride {
+            id: if r.id.trim().is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                r.id.trim().to_string()
+            },
+            name: r.name.trim().to_string(),
+            value: r.value.trim().to_string(),
+            enabled: r.enabled,
+        })
+        .collect()
+}
+
+pub fn record_completed_task(stats: &mut GlobalStats, task: &DownloadTask) {
+    let size = task.total_size.unwrap_or(task.downloaded);
+    let duration_ms = task.stats.duration_ms;
+    let peak_net = task.stats.peak_net_bps.max(task.stats.avg_net_bps);
+    let peak_disk = task.stats.peak_disk_bps.max(task.stats.avg_disk_bps);
+
+    stats.total_files = stats.total_files.saturating_add(1);
+    stats.total_bytes = stats.total_bytes.saturating_add(size);
+    stats.total_duration_ms = stats.total_duration_ms.saturating_add(duration_ms);
+
+    if size > 0 && size >= stats.largest_file_bytes {
+        stats.largest_file_bytes = size;
+        stats.largest_file_name = task.filename.clone();
+    }
+    if peak_net > 0 && peak_net >= stats.peak_speed_bps {
+        stats.peak_speed_bps = peak_net;
+        stats.peak_speed_file = task.filename.clone();
+    }
+    if duration_ms > 0 && duration_ms >= stats.longest_duration_ms {
+        stats.longest_duration_ms = duration_ms;
+        stats.longest_duration_file = task.filename.clone();
+    }
+    stats.peak_disk_bps = stats.peak_disk_bps.max(peak_disk);
+    if let Some(done_at) = task.completed_at {
+        stats.last_completed_at = Some(
+            stats
+                .last_completed_at
+                .map(|prev| prev.max(done_at))
+                .unwrap_or(done_at),
+        );
+    }
+}
+
 pub fn resolve_category_dir(base_dir: &Path, filename: &str, settings: &AppSettings) -> PathBuf {
     resolve_category_dir_with_context(base_dir, filename, None, None, settings)
 }
@@ -217,6 +268,19 @@ impl DownloadEngine {
     pub fn new(storage: Storage, sink: Arc<dyn EventSink>) -> Self {
         let settings = storage.load_settings();
         let tasks = storage.load_tasks();
+        let global_stats = match storage.load_stats() {
+            Some(s) => s,
+            None => {
+                let mut seeded = GlobalStats::default();
+                for t in &tasks {
+                    if t.status == TaskStatus::Completed {
+                        record_completed_task(&mut seeded, t);
+                    }
+                }
+                let _ = storage.save_stats(&seeded);
+                seeded
+            }
+        };
         let limiter = Arc::new(SpeedLimiter::new(settings.speed_limit_bps));
         let client = build_http_client(&settings)
             .or_else(|_| {
@@ -232,6 +296,7 @@ impl DownloadEngine {
             state: RwLock::new(EngineState {
                 tasks,
                 settings,
+                global_stats,
                 client,
                 active: HashMap::new(),
                 next_run_id: 1,
@@ -391,6 +456,7 @@ impl DownloadEngine {
         let mut filtered = headers.map(|h| sanitize_headers(&h)).unwrap_or_default();
         let settings = self.get_settings().await;
         apply_default_user_agent(&mut filtered, &settings.user_agent);
+        apply_header_overrides(&mut filtered, &settings.header_overrides);
         let client = self.http_client().await;
         probe_url(&client, url, &filtered).await
     }
@@ -421,6 +487,25 @@ impl DownloadEngine {
         self.inner.state.read().await.settings.clone()
     }
 
+    pub async fn get_global_stats(&self) -> GlobalStats {
+        self.inner.state.read().await.global_stats.clone()
+    }
+
+    pub async fn reset_global_stats(&self) -> Result<GlobalStats, String> {
+        let empty = GlobalStats::default();
+        {
+            let mut st = self.inner.state.write().await;
+            st.global_stats = empty.clone();
+        }
+        let storage = self.inner.storage.clone();
+        let to_save = empty.clone();
+        tokio::task::spawn_blocking(move || storage.save_stats(&to_save))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        Ok(empty)
+    }
+
     pub async fn update_settings(&self, mut next: AppSettings) -> Result<AppSettings, String> {
         next.segments = next.segments.clamp(1, 64);
         next.max_concurrent = next.max_concurrent.clamp(1, 16);
@@ -435,6 +520,7 @@ impl DownloadEngine {
         }
         next.category_priority = normalize_category_priority(next.category_priority);
         next.category_rules = normalize_category_rules(next.category_rules);
+        next.header_overrides = normalize_header_overrides(next.header_overrides);
         if next.download_dir.trim().is_empty() {
             next.download_dir = crate::storage::default_download_dir()
                 .to_string_lossy()
@@ -480,6 +566,7 @@ impl DownloadEngine {
 
         let settings = self.get_settings().await;
         apply_default_user_agent(&mut headers, &settings.user_agent);
+        apply_header_overrides(&mut headers, &settings.header_overrides);
         let has_override_name = req
             .filename
             .as_deref()
@@ -1052,6 +1139,7 @@ impl DownloadEngine {
         tokio::spawn(async move {
             let client = engine.http_client().await;
             let settings = engine.get_settings().await;
+            apply_header_overrides(&mut task.headers, &settings.header_overrides);
 
             // Step 1: Deferred media extraction & probe inside worker so enqueue is instant
             let outcome = if task.total_size.is_none()
@@ -1070,6 +1158,7 @@ impl DownloadEngine {
                         if let Some(media) = media_res {
                             task.final_url = media.direct_url;
                             task.headers = media.headers;
+                            apply_header_overrides(&mut task.headers, &settings.header_overrides);
                             resolved_name_hint = media.filename;
                         }
                         if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
@@ -1092,6 +1181,7 @@ impl DownloadEngine {
             };
 
             let (dl, total, segs) = progress.snapshot();
+            let mut stats_to_save: Option<GlobalStats> = None;
             let updated = {
                 let mut st = engine.inner.state.write().await;
                 let matches_run = st
@@ -1104,7 +1194,8 @@ impl DownloadEngine {
                     None
                 } else {
                     let handle = st.active.remove(&task_id).expect("checked above");
-                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
+                    let mut completed_snapshot: Option<DownloadTask> = None;
+                    let task_updated = if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
                         t.downloaded = dl;
                         t.total_size = total;
                         t.segments = segs;
@@ -1200,6 +1291,7 @@ impl DownloadEngine {
                                 t.status = TaskStatus::Completed;
                                 t.completed_at = Some(now_millis());
                                 t.error = None;
+                                completed_snapshot = Some(t.clone());
                             }
                             RunOutcome::Paused => {
                                 t.stats = snapshot_active_stats(&handle, &t.stats, dl);
@@ -1216,10 +1308,19 @@ impl DownloadEngine {
                         Some(t.clone())
                     } else {
                         None
+                    };
+                    if let Some(ref done) = completed_snapshot {
+                        record_completed_task(&mut st.global_stats, done);
+                        stats_to_save = Some(st.global_stats.clone());
                     }
+                    task_updated
                 }
             };
 
+            if let Some(gs) = stats_to_save {
+                let storage = engine.inner.storage.clone();
+                let _ = tokio::task::spawn_blocking(move || storage.save_stats(&gs)).await;
+            }
             if let Some(t) = updated {
                 engine.persist_now().await;
                 engine.inner.sink.on_task_updated(t);

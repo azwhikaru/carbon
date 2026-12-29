@@ -6,6 +6,7 @@ import type {
   AppSettings,
   BridgeConfirmPayload,
   DownloadTask,
+  GlobalStats,
   HashAlgorithm,
   ProbeResult,
   ProgressTick,
@@ -46,6 +47,8 @@ export const api = {
   resumeAll: () => invoke<void>("resume_all"),
   clearCompleted: () => invoke<void>("clear_completed"),
   getSettings: () => invoke<AppSettings>("get_settings"),
+  getGlobalStats: () => invoke<GlobalStats>("get_global_stats"),
+  resetGlobalStats: () => invoke<GlobalStats>("reset_global_stats"),
   updateSettings: (settings: AppSettings) =>
     invoke<AppSettings>("update_settings", { settings }),
   openTaskFile: (id: string) => invoke<void>("open_task_file", { id }),

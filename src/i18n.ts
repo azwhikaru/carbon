@@ -109,6 +109,18 @@ const zh = {
   confirmClearAll: "确定清除全部下载项？",
   confirmClearCompleted: "确定清除已完成项？",
   clearAction: "清除",
+  headerOverrides: "请求头覆写",
+  headerName: "名称",
+  headerValue: "值",
+  tabStats: "统计",
+  totalFiles: "下载文件",
+  totalSize: "总大小",
+  largestFile: "最大文件",
+  peakSpeed: "最高速度",
+  longestDuration: "最长耗时",
+  avgSpeed: "平均速度",
+  peakDisk: "硬盘峰值",
+  totalDuration: "累计耗时",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -220,6 +232,18 @@ const en: Record<keyof typeof zh, string> = {
   confirmClearAll: "Clear all downloads?",
   confirmClearCompleted: "Clear completed downloads?",
   clearAction: "Clear",
+  headerOverrides: "Header Overrides",
+  headerName: "Header",
+  headerValue: "Value",
+  tabStats: "Stats",
+  totalFiles: "Files",
+  totalSize: "Total Size",
+  largestFile: "Largest File",
+  peakSpeed: "Peak Speed",
+  longestDuration: "Longest Time",
+  avgSpeed: "Avg Speed",
+  peakDisk: "Peak Disk",
+  totalDuration: "Total Time",
 };
 
 export type Dict = Record<keyof typeof zh, string>;

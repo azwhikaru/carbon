@@ -1,6 +1,8 @@
 use crate::bridge::BridgeState;
 use crate::engine::DownloadEngine;
-use crate::models::{AddTaskRequest, AppSettings, BridgeConfirmPayload, DownloadTask, ProbeResult};
+use crate::models::{
+    AddTaskRequest, AppSettings, BridgeConfirmPayload, DownloadTask, GlobalStats, ProbeResult,
+};
 use crate::spawn_stats_window;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -201,6 +203,16 @@ pub async fn clear_completed(state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
     Ok(state.engine.get_settings().await)
+}
+
+#[tauri::command]
+pub async fn get_global_stats(state: State<'_, AppState>) -> Result<GlobalStats, String> {
+    Ok(state.engine.get_global_stats().await)
+}
+
+#[tauri::command]
+pub async fn reset_global_stats(state: State<'_, AppState>) -> Result<GlobalStats, String> {
+    state.engine.reset_global_stats().await
 }
 
 #[tauri::command]

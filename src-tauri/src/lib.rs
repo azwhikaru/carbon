@@ -426,6 +426,8 @@ pub fn run() {
             commands::resume_all,
             commands::clear_completed,
             commands::get_settings,
+            commands::get_global_stats,
+            commands::reset_global_stats,
             commands::update_settings,
             commands::open_task_file,
             commands::reveal_task_file,

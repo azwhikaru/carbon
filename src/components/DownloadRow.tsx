@@ -309,130 +309,106 @@ export function DownloadRow({
         )}
       </Box>
 
-      {/* Right-aligned vertically centered size (for completed) + action buttons */}
       <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          gap: 1,
-          flexShrink: 0,
-        }}
+        className="row-actions"
+        sx={{ display: "flex", alignItems: "center", gap: 0.25, flexShrink: 0 }}
       >
-        {isCompleted && (
-          <Typography
-            className="tabular"
-            sx={{
-              fontSize: 11.5,
-              color: "text.secondary",
-              textAlign: "right",
-              minWidth: 52,
-            }}
-          >
-            {formatBytes(task.totalSize ?? task.downloaded)}
-          </Typography>
+        {(isDownloading || isQueued) && (
+          <Tooltip title={dict.pause}>
+            <IconButton
+              aria-label={dict.pause}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPause();
+              }}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
+            >
+              <PauseRounded sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Tooltip>
         )}
 
-        <Box
-          className="row-actions"
-          sx={{ display: "flex", alignItems: "center", gap: 0.25 }}
-        >
-          {(isDownloading || isQueued) && (
-            <Tooltip title={dict.pause}>
+        {isPaused && (
+          <Tooltip title={dict.resume}>
+            <IconButton
+              aria-label={dict.resume}
+              onClick={(e) => {
+                e.stopPropagation();
+                onResume();
+              }}
+              sx={{ width: 26, height: 26, color: "primary.main" }}
+            >
+              <PlayArrowRounded sx={{ fontSize: 17 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+
+        {isError && (
+          <Tooltip title={dict.retry}>
+            <IconButton
+              aria-label={dict.retry}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetry();
+              }}
+              sx={{ width: 26, height: 26, color: "error.main" }}
+            >
+              <RefreshRounded sx={{ fontSize: 16 }} />
+            </IconButton>
+          </Tooltip>
+        )}
+
+        {isCompleted && (
+          <>
+            <Tooltip title={dict.details}>
               <IconButton
-                aria-label={dict.pause}
+                aria-label={dict.details}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onPause();
+                  onPopOut();
                 }}
                 sx={{ width: 26, height: 26, color: "text.secondary" }}
               >
-                <PauseRounded sx={{ fontSize: 16 }} />
+                <BarChartRounded sx={{ fontSize: 15 }} />
               </IconButton>
             </Tooltip>
-          )}
-
-          {isPaused && (
-            <Tooltip title={dict.resume}>
+            <Tooltip title={dict.showInFolder}>
               <IconButton
-                aria-label={dict.resume}
+                aria-label={dict.showInFolder}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onResume();
+                  onReveal();
                 }}
-                sx={{ width: 26, height: 26, color: "primary.main" }}
+                sx={{ width: 26, height: 26, color: "text.secondary" }}
               >
-                <PlayArrowRounded sx={{ fontSize: 17 }} />
+                <FolderOpenRounded sx={{ fontSize: 15 }} />
               </IconButton>
             </Tooltip>
-          )}
+          </>
+        )}
 
-          {isError && (
-            <Tooltip title={dict.retry}>
-              <IconButton
-                aria-label={dict.retry}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRetry();
-                }}
-                sx={{ width: 26, height: 26, color: "error.main" }}
-              >
-                <RefreshRounded sx={{ fontSize: 16 }} />
-              </IconButton>
-            </Tooltip>
-          )}
-
-          {isCompleted && (
-            <>
-              <Tooltip title={dict.details}>
-                <IconButton
-                  aria-label={dict.details}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPopOut();
-                  }}
-                  sx={{ width: 26, height: 26, color: "text.secondary" }}
-                >
-                  <BarChartRounded sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title={dict.showInFolder}>
-                <IconButton
-                  aria-label={dict.showInFolder}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onReveal();
-                  }}
-                  sx={{ width: 26, height: 26, color: "text.secondary" }}
-                >
-                  <FolderOpenRounded sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-            </>
-          )}
-
-          <Tooltip title={dict.remove}>
-            <IconButton
-              aria-label={dict.remove}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove();
-              }}
-              sx={{
-                width: 26,
-                height: 26,
-                color: "text.secondary",
-                "&:hover": {
-                  color: "error.main",
-                  bgcolor: isDark
-                    ? "rgba(255,69,58,0.14)"
-                    : "rgba(239,68,68,0.08)",
-                },
-              }}
-            >
-              <CloseRounded sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
-        </Box>
+        <Tooltip title={dict.remove}>
+          <IconButton
+            aria-label={dict.remove}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove();
+            }}
+            sx={{
+              width: 26,
+              height: 26,
+              color: "text.secondary",
+              "&:hover": {
+                color: "error.main",
+                bgcolor: isDark
+                  ? "rgba(255,69,58,0.14)"
+                  : "rgba(239,68,68,0.08)",
+              },
+            }}
+          >
+            <CloseRounded sx={{ fontSize: 15 }} />
+          </IconButton>
+        </Tooltip>
       </Box>
     </Box>
   );
