@@ -34,6 +34,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   categoryPriority: ["extension", "mime", "signature"],
   categoryRules: [],
   headerOverrides: [],
+  useServerFilename: true,
+  useServerMime: true,
+  fileConflict: "rename",
+  preallocateFile: true,
+  keepServerTimestamp: false,
+  maxRetries: 3,
+  timeoutSecs: 20,
+  ignoreTlsErrors: false,
 };
 
 function parseRoute() {

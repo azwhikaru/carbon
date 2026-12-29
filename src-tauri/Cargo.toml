@@ -31,6 +31,7 @@ directories = "6"
 sha2 = "0.10"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
+drag = "2.2"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "http2", "charset", "socks"] }

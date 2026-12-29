@@ -990,6 +990,7 @@ fn global_stats_records_and_survives_task_deletion() {
             started_at: Some(1000),
             completed_at: Some(done_at),
             filename_locked: false,
+            file_missing: false,
             stats: TaskStats {
                 peak_net_bps: peak_net,
                 avg_net_bps: peak_net / 2,
@@ -1031,4 +1032,103 @@ fn global_stats_records_and_survives_task_deletion() {
     assert_eq!(reloaded.longest_duration_file, "huge-slow.iso");
     assert_eq!(reloaded.peak_disk_bps, 9_000);
     assert_eq!(reloaded.last_completed_at, Some(15_000));
+}
+
+#[test]
+fn update_version_comparison_handles_semver_and_prerelease() {
+    use crate::commands::is_newer_version;
+
+    assert!(is_newer_version("0.1.0", "0.1.1"));
+    assert!(is_newer_version("0.1.0", "v0.2.0"));
+    assert!(is_newer_version("0.9.9", "1.0.0"));
+    assert!(is_newer_version("1.0.0-beta.1", "1.0.0"));
+    assert!(!is_newer_version("0.1.0", "0.1.0"));
+    assert!(!is_newer_version("0.2.0", "0.1.9"));
+    assert!(!is_newer_version("1.0.0", "1.0.0-rc.1"));
+}
+
+#[test]
+fn http_date_and_mime_filename_resolution() {
+    use crate::engine::probe::{
+        extension_from_mime, parse_http_date, resolve_filename_with_options,
+    };
+
+    let ts = parse_http_date("Mon, 29 Dec 2026 09:05:48 GMT").expect("valid HTTP date");
+    let secs = ts
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert_eq!(secs, 1798535148);
+    assert!(parse_http_date("not-a-date").is_none());
+
+    assert_eq!(extension_from_mime("video/mp4; codecs=avc1"), Some("mp4"));
+    assert_eq!(extension_from_mime("application/x-xz"), Some("xz"));
+    assert_eq!(extension_from_mime("application/octet-stream"), None);
+
+    assert_eq!(
+        resolve_filename_with_options(
+            None,
+            Some("attachment; filename=\"server-name.pdf\""),
+            "https://cdn.example/blob",
+            "https://example.com/get",
+            true,
+            Some("application/pdf")
+        ),
+        "server-name.pdf"
+    );
+    assert_eq!(
+        resolve_filename_with_options(
+            None,
+            Some("attachment; filename=\"server-name.pdf\""),
+            "https://cdn.example/blob",
+            "https://example.com/get",
+            false,
+            Some("application/pdf")
+        ),
+        "get.pdf"
+    );
+    assert_eq!(
+        resolve_filename_with_options(
+            None,
+            None,
+            "https://cdn.example/video",
+            "https://cdn.example/video",
+            true,
+            None
+        ),
+        "video"
+    );
+}
+
+#[test]
+fn finalize_file_respects_conflict_policies() {
+    use crate::engine::writer::finalize_file_with_policy;
+
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    let existing = dir.join("item.bin");
+    std::fs::write(&existing, b"old").unwrap();
+
+    // rename -> item (1).bin
+    let t1 = dir.join(".t1.part");
+    std::fs::write(&t1, b"new1").unwrap();
+    let r1 = finalize_file_with_policy(&t1, &existing, "rename").unwrap();
+    assert_ne!(r1, existing);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+    assert_eq!(std::fs::read(&r1).unwrap(), b"new1");
+
+    // skip -> keeps existing and drops temp
+    let t2 = dir.join(".t2.part");
+    std::fs::write(&t2, b"new2").unwrap();
+    let r2 = finalize_file_with_policy(&t2, &existing, "skip").unwrap();
+    assert_eq!(r2, existing);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+    assert!(!t2.exists());
+
+    // overwrite -> replaces existing
+    let t3 = dir.join(".t3.part");
+    std::fs::write(&t3, b"new3").unwrap();
+    let r3 = finalize_file_with_policy(&t3, &existing, "overwrite").unwrap();
+    assert_eq!(r3, existing);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"new3");
 }

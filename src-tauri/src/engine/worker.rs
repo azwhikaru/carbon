@@ -1,6 +1,6 @@
 use crate::engine::limiter::SpeedLimiter;
 use crate::engine::probe::build_request_headers;
-use crate::engine::writer::{finalize_file, PositionedWriter};
+use crate::engine::writer::{finalize_file_with_policy, PositionedWriter};
 use crate::models::{DownloadTask, SegmentState};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderValue, IF_RANGE, RANGE};
@@ -16,7 +16,23 @@ use tokio_util::sync::CancellationToken;
 pub const MIN_SEGMENT_SIZE: u64 = 512 * 1024; // 512 KB
 pub const MIN_SPLIT_REMAINING: u64 = 1024 * 1024; // 1 MB
 const WRITE_BUFFER_CAP: usize = 256 * 1024; // 256 KB
-const MAX_RETRIES: u32 = 5;
+
+#[derive(Debug, Clone)]
+pub struct DownloadOptions {
+    pub max_retries: u32,
+    pub preallocate: bool,
+    pub conflict_policy: String,
+}
+
+impl Default for DownloadOptions {
+    fn default() -> Self {
+        Self {
+            max_retries: 3,
+            preallocate: true,
+            conflict_policy: "rename".to_string(),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct SharedProgress {
@@ -80,6 +96,7 @@ struct SharedCtx {
     cancel: CancellationToken,
     progress: SharedProgress,
     fallback_to_single: AtomicBool,
+    max_retries: u32,
 }
 
 pub fn init_segments(total_size: u64, max_segments: usize) -> Vec<SegmentState> {
@@ -116,6 +133,7 @@ pub async fn run_download(
     limiter: Arc<SpeedLimiter>,
     cancel: CancellationToken,
     progress: SharedProgress,
+    opts: DownloadOptions,
 ) -> RunOutcome {
     let temp_path = PathBuf::from(&task.temp_path);
     let final_path = PathBuf::from(&task.file_path);
@@ -137,7 +155,8 @@ pub async fn run_download(
             }
         }
 
-        let writer = match PositionedWriter::open_or_create(&temp_path, Some(total)) {
+        let prealloc = if opts.preallocate { Some(total) } else { None };
+        let writer = match PositionedWriter::open_or_create(&temp_path, prealloc) {
             Ok(w) => w,
             Err(e) => return RunOutcome::Failed(format!("File error: {e}")),
         };
@@ -154,6 +173,7 @@ pub async fn run_download(
             cancel: seg_cancel.clone(),
             progress: progress.clone(),
             fallback_to_single: AtomicBool::new(false),
+            max_retries: opts.max_retries,
         });
 
         let initial_incomplete: Vec<usize> = {
@@ -210,6 +230,7 @@ pub async fn run_download(
                 limiter,
                 cancel,
                 progress,
+                opts,
             )
             .await;
         }
@@ -238,7 +259,7 @@ pub async fn run_download(
             ));
         }
 
-        return match finalize_file(&temp_path, &final_path) {
+        return match finalize_file_with_policy(&temp_path, &final_path, &opts.conflict_policy) {
             Ok(path) => RunOutcome::Completed {
                 final_path: path,
                 total_size: total,
@@ -247,9 +268,10 @@ pub async fn run_download(
         };
     }
 
-    run_single_stream(client, task, temp_path, final_path, limiter, cancel, progress).await
+    run_single_stream(client, task, temp_path, final_path, limiter, cancel, progress, opts).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_single_stream(
     client: Client,
     task: DownloadTask,
@@ -258,9 +280,11 @@ async fn run_single_stream(
     limiter: Arc<SpeedLimiter>,
     cancel: CancellationToken,
     progress: SharedProgress,
+    opts: DownloadOptions,
 ) -> RunOutcome {
     let headers = build_request_headers(&task.headers);
     let mut attempt = 0u32;
+    let max_retries = opts.max_retries;
 
     loop {
         if cancel.is_cancelled() {
@@ -275,7 +299,7 @@ async fn run_single_stream(
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let code = r.status().as_u16();
-                if attempt < MAX_RETRIES && (code == 429 || code >= 500) {
+                if attempt < max_retries && (code == 429 || code >= 500) {
                     attempt += 1;
                     if sleep_backoff(attempt, &cancel).await {
                         return RunOutcome::Paused;
@@ -285,7 +309,7 @@ async fn run_single_stream(
                 return RunOutcome::Failed(format!("Server returned HTTP {code}"));
             }
             Err(e) => {
-                if attempt < MAX_RETRIES {
+                if attempt < max_retries {
                     attempt += 1;
                     if sleep_backoff(attempt, &cancel).await {
                         return RunOutcome::Paused;
@@ -367,7 +391,7 @@ async fn run_single_stream(
         }
 
         if let Some(err) = failed_err {
-            if attempt < MAX_RETRIES {
+            if attempt < max_retries {
                 attempt += 1;
                 if sleep_backoff(attempt, &cancel).await {
                     return RunOutcome::Paused;
@@ -380,7 +404,7 @@ async fn run_single_stream(
         progress.total_size.store(offset, Ordering::Relaxed);
         progress.has_total_size.store(true, Ordering::Relaxed);
 
-        return match finalize_file(&temp_path, &final_path) {
+        return match finalize_file_with_policy(&temp_path, &final_path, &opts.conflict_policy) {
             Ok(path) => RunOutcome::Completed {
                 final_path: path,
                 total_size: offset,
@@ -478,7 +502,7 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
                 if ctx.cancel.is_cancelled() {
                     return Ok(());
                 }
-                if attempt < MAX_RETRIES {
+                if attempt < ctx.max_retries {
                     attempt += 1;
                     if sleep_backoff(attempt, &ctx.cancel).await {
                         return Ok(());
@@ -499,7 +523,7 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
 
         if status != StatusCode::PARTIAL_CONTENT {
             let code = status.as_u16();
-            if attempt < MAX_RETRIES && (code == 429 || code >= 500) {
+            if attempt < ctx.max_retries && (code == 429 || code >= 500) {
                 attempt += 1;
                 if sleep_backoff(attempt, &ctx.cancel).await {
                     return Ok(());
@@ -531,7 +555,7 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
                         if !buf.is_empty() {
                             flush_segment_buffer(ctx, seg_idx, buf_start, &mut buf).await?;
                         }
-                        if attempt < MAX_RETRIES {
+                        if attempt < ctx.max_retries {
                             attempt += 1;
                             if sleep_backoff(attempt, &ctx.cancel).await {
                                 return Ok(());
@@ -617,7 +641,7 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
             return Ok(());
         }
 
-        if attempt < MAX_RETRIES {
+        if attempt < ctx.max_retries {
             attempt += 1;
             if sleep_backoff(attempt, &ctx.cancel).await {
                 return Ok(());

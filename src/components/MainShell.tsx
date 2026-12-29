@@ -92,6 +92,11 @@ export default function MainShell({
       void refreshStatus();
     }, 10_000);
 
+    const onWindowFocus = () => {
+      void refreshTasks();
+    };
+    window.addEventListener("focus", onWindowFocus);
+
     const unlisteners: (() => void)[] = [];
     let cancelled = false;
 
@@ -164,6 +169,7 @@ export default function MainShell({
     return () => {
       cancelled = true;
       window.clearInterval(statusTimer);
+      window.removeEventListener("focus", onWindowFocus);
       for (const fn of unlisteners) fn();
     };
   }, [refreshTasks, refreshStatus]);
@@ -331,10 +337,23 @@ export default function MainShell({
     [showError]
   );
 
+  const missingIds = useMemo(
+    () =>
+      filteredTasks
+        .filter((t) => t.status === "completed" && t.fileMissing)
+        .map((t) => t.id),
+    [filteredTasks]
+  );
+
   const handleClearVisible = useCallback(() => {
     if (filteredTasks.length === 0) return;
     setClearConfirmOpen(true);
   }, [filteredTasks.length]);
+
+  const handleClearMissing = useCallback(() => {
+    setClearConfirmOpen(false);
+    if (missingIds.length > 0) handleBatchDelete(missingIds, false);
+  }, [missingIds, handleBatchDelete]);
 
   const handleConfirmClear = useCallback(() => {
     const ids = filteredTasks.map((t) => t.id);
@@ -607,7 +626,7 @@ export default function MainShell({
         open={clearConfirmOpen}
         onClose={() => setClearConfirmOpen(false)}
         maxWidth={false}
-        slotProps={{ paper: { sx: { width: 310, p: 2.25 } } }}
+        slotProps={{ paper: { sx: { width: 368, p: 2.25 } } }}
       >
         <Box
           sx={{
@@ -639,14 +658,32 @@ export default function MainShell({
             {filteredTasks.length}
           </Typography>
         </Box>
-        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-end",
+            gap: 0.85,
+          }}
+        >
           <Button
             variant="outlined"
             size="small"
             onClick={() => setClearConfirmOpen(false)}
-            sx={{ height: 30, px: 1.75, fontSize: 12 }}
+            sx={{ height: 30, px: 1.4, fontSize: 12, mr: "auto" }}
           >
             {dict.cancel}
+          </Button>
+          <Button
+            variant="outlined"
+            size="small"
+            disabled={missingIds.length === 0}
+            onClick={handleClearMissing}
+            sx={{ height: 30, px: 1.4, fontSize: 12 }}
+          >
+            {missingIds.length > 0
+              ? `${dict.clearMissing} (${missingIds.length})`
+              : dict.clearMissing}
           </Button>
           <Button
             variant="contained"
@@ -654,9 +691,9 @@ export default function MainShell({
             size="small"
             autoFocus
             onClick={handleConfirmClear}
-            sx={{ height: 30, px: 1.75, fontSize: 12 }}
+            sx={{ height: 30, px: 1.4, fontSize: 12 }}
           >
-            {dict.clearAction}
+            {dict.clearAllItems}
           </Button>
         </Box>
       </Dialog>

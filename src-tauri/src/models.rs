@@ -96,7 +96,22 @@ pub struct DownloadTask {
     #[serde(default)]
     pub filename_locked: bool,
     #[serde(default)]
+    pub file_missing: bool,
+    #[serde(default)]
     pub stats: TaskStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub tag_name: String,
+    pub release_url: String,
+    pub download_url: Option<String>,
+    pub published_at: Option<String>,
+    pub prerelease: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,6 +222,18 @@ fn default_verify_effect() -> String {
     "wave".to_string()
 }
 
+fn default_file_conflict() -> String {
+    "rename".to_string()
+}
+
+fn default_max_retries() -> u32 {
+    3
+}
+
+fn default_timeout_secs() -> u64 {
+    20
+}
+
 fn default_category_priority() -> Vec<String> {
     vec![
         "extension".to_string(),
@@ -258,6 +285,22 @@ pub struct AppSettings {
     pub category_rules: Vec<CategoryRule>,
     #[serde(default)]
     pub header_overrides: Vec<HeaderOverride>,
+    #[serde(default = "default_true")]
+    pub use_server_filename: bool,
+    #[serde(default = "default_true")]
+    pub use_server_mime: bool,
+    #[serde(default = "default_file_conflict")]
+    pub file_conflict: String,
+    #[serde(default = "default_true")]
+    pub preallocate_file: bool,
+    #[serde(default)]
+    pub keep_server_timestamp: bool,
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default)]
+    pub ignore_tls_errors: bool,
 }
 
 impl Default for AppSettings {
@@ -290,6 +333,14 @@ impl Default for AppSettings {
             category_priority: default_category_priority(),
             category_rules: default_category_rules(),
             header_overrides: Vec::new(),
+            use_server_filename: true,
+            use_server_mime: true,
+            file_conflict: default_file_conflict(),
+            preallocate_file: true,
+            keep_server_timestamp: false,
+            max_retries: default_max_retries(),
+            timeout_secs: default_timeout_secs(),
+            ignore_tls_errors: false,
         }
     }
 }

@@ -2,6 +2,7 @@ use crate::bridge::BridgeState;
 use crate::engine::DownloadEngine;
 use crate::models::{
     AddTaskRequest, AppSettings, BridgeConfirmPayload, DownloadTask, GlobalStats, ProbeResult,
+    UpdateInfo,
 };
 use crate::spawn_stats_window;
 use serde::Serialize;
@@ -374,4 +375,237 @@ pub fn window_hide_to_tray(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
+}
+
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    let parse = |s: &str| -> (u64, u64, u64, bool) {
+        let trimmed = s.trim().trim_start_matches(['v', 'V']);
+        let (core, has_pre) = match trimmed.split_once('-') {
+            Some((c, _)) => (c, true),
+            None => (trimmed, false),
+        };
+        let mut parts = core.split('.');
+        let maj = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+        let min = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+        let pat = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+        (maj, min, pat, has_pre)
+    };
+    let c = parse(current);
+    let l = parse(latest);
+    if (l.0, l.1, l.2) != (c.0, c.1, c.2) {
+        return (l.0, l.1, l.2) > (c.0, c.1, c.2);
+    }
+    // Same major.minor.patch: stable > prerelease
+    c.3 && !l.3
+}
+
+fn pick_platform_asset_url(assets: Option<&[serde_json::Value]>) -> Option<String> {
+    let list = assets?;
+    let matches_platform = |name: &str| -> bool {
+        let lower = name.to_ascii_lowercase();
+        if cfg!(target_os = "windows") {
+            lower.ends_with(".exe") || lower.ends_with(".msi")
+        } else if cfg!(target_os = "macos") {
+            lower.ends_with(".dmg") || lower.ends_with(".app.tar.gz")
+        } else {
+            lower.ends_with(".appimage") || lower.ends_with(".deb") || lower.ends_with(".rpm")
+        }
+    };
+    for asset in list {
+        let name = asset.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        if matches_platform(name) {
+            if let Some(url) = asset.get("browser_download_url").and_then(|v| v.as_str()) {
+                return Some(url.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    const CURRENT: &str = env!("CARGO_PKG_VERSION");
+    const RELEASES_PAGE: &str = "https://github.com/azwhikaru/carbon/releases";
+    let client = state.engine.http_client().await;
+    let ua = format!("Carbon/{CURRENT}");
+
+    let latest_resp = client
+        .get("https://api.github.com/repos/azwhikaru/carbon/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", &ua)
+        .send()
+        .await
+        .map_err(|e| format!("Network error: {e}"))?;
+
+    let release_json: Option<serde_json::Value> = if latest_resp.status().is_success() {
+        latest_resp
+            .bytes()
+            .await
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+    } else if latest_resp.status() == reqwest::StatusCode::NOT_FOUND {
+        let list_resp = client
+            .get("https://api.github.com/repos/azwhikaru/carbon/releases?per_page=10")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", &ua)
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {e}"))?;
+        if list_resp.status().is_success() {
+            let list: Vec<serde_json::Value> = list_resp
+                .bytes()
+                .await
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            list.into_iter().find(|r| {
+                let tag = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+                let draft = r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
+                !draft && !tag.eq_ignore_ascii_case("rolling") && !tag.is_empty()
+            })
+        } else {
+            return Err(format!("GitHub API HTTP {}", list_resp.status().as_u16()));
+        }
+    } else {
+        return Err(format!("GitHub API HTTP {}", latest_resp.status().as_u16()));
+    };
+
+    let Some(rel) = release_json else {
+        return Ok(UpdateInfo {
+            current_version: CURRENT.to_string(),
+            latest_version: CURRENT.to_string(),
+            has_update: false,
+            tag_name: format!("v{CURRENT}"),
+            release_url: RELEASES_PAGE.to_string(),
+            download_url: None,
+            published_at: None,
+            prerelease: false,
+        });
+    };
+
+    let tag_name = rel
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let latest_version = tag_name.trim_start_matches(['v', 'V']).to_string();
+    let release_url = rel
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or(RELEASES_PAGE)
+        .to_string();
+    let published_at = rel
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let prerelease = rel
+        .get("prerelease")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let download_url =
+        pick_platform_asset_url(rel.get("assets").and_then(|v| v.as_array()).map(Vec::as_slice));
+    let has_update = is_newer_version(CURRENT, &latest_version);
+
+    Ok(UpdateInfo {
+        current_version: CURRENT.to_string(),
+        latest_version,
+        has_update,
+        tag_name,
+        release_url,
+        download_url,
+        published_at,
+        prerelease,
+    })
+}
+
+#[tauri::command]
+pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("Unsupported URL scheme".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd.exe")
+            .creation_flags(0x0800_0000)
+            .raw_arg(format!("/C start \"\" \"{trimmed}\""))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        app.opener()
+            .open_url(trimmed, None::<&str>)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+pub async fn start_drag_task_file(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    let task = state
+        .engine
+        .get_task(&id)
+        .await
+        .ok_or_else(|| "Task not found".to_string())?;
+    let path = std::path::PathBuf::from(&task.file_path);
+    if !path.exists() {
+        return Err("File not found".to_string());
+    }
+
+    let win_clone = window.clone();
+    let app_clone = app.clone();
+    let task_id = task.id.clone();
+    let engine = state.engine.clone();
+
+    window
+        .run_on_main_thread(move || {
+            let item = drag::DragItem::Files(vec![path]);
+            let icon = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
+            let opts = drag::Options {
+                mode: drag::DragMode::Move,
+                skip_animatation_on_cancel_or_failure: false,
+            };
+            let on_done = move |res: drag::DragResult, _pos: drag::CursorPosition| {
+                if matches!(res, drag::DragResult::Dropped) {
+                    let app_bg = app_clone.clone();
+                    let eng_bg = engine.clone();
+                    let tid = task_id.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(updated) = eng_bg.get_task(&tid).await {
+                            let _ = app_bg.emit("download:updated", updated);
+                        }
+                        let _ = app_bg.emit("download:changed", ());
+                    });
+                }
+            };
+            #[cfg(target_os = "linux")]
+            if let Ok(gtk_win) = win_clone.gtk_window() {
+                let _ = drag::start_drag(&gtk_win, item, icon, on_done, opts);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = drag::start_drag(&win_clone, item, icon, on_done, opts);
+            }
+        })
+        .map_err(|e| e.to_string())
 }

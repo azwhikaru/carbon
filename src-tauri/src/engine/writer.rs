@@ -115,19 +115,44 @@ pub fn unique_file_path(dir: &Path, filename: &str) -> PathBuf {
 }
 
 pub fn finalize_file(temp_path: &Path, desired_final_path: &Path) -> io::Result<PathBuf> {
+    finalize_file_with_policy(temp_path, desired_final_path, "rename")
+}
+
+pub fn finalize_file_with_policy(
+    temp_path: &Path,
+    desired_final_path: &Path,
+    policy: &str,
+) -> io::Result<PathBuf> {
     let parent = desired_final_path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid target path"))?;
     fs::create_dir_all(parent)?;
 
-    let target = if desired_final_path.exists() {
-        let name = desired_final_path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "download".to_string());
-        unique_file_path(parent, &name)
-    } else {
-        desired_final_path.to_path_buf()
+    let target = match policy {
+        "skip" => {
+            if desired_final_path.exists() {
+                let _ = fs::remove_file(temp_path);
+                return Ok(desired_final_path.to_path_buf());
+            }
+            desired_final_path.to_path_buf()
+        }
+        "overwrite" => {
+            if desired_final_path.exists() {
+                let _ = fs::remove_file(desired_final_path);
+            }
+            desired_final_path.to_path_buf()
+        }
+        _ => {
+            if desired_final_path.exists() {
+                let name = desired_final_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "download".to_string());
+                unique_file_path(parent, &name)
+            } else {
+                desired_final_path.to_path_buf()
+            }
+        }
     };
 
     if fs::rename(temp_path, &target).is_ok() {

@@ -253,27 +253,149 @@ fn split_stem_ext(name: &str) -> (&str, &str) {
     }
 }
 
+pub fn extension_from_mime(mime: &str) -> Option<&'static str> {
+    let base = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    match base.as_str() {
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/x-matroska" => Some("mkv"),
+        "video/quicktime" => Some("mov"),
+        "video/x-flv" => Some("flv"),
+        "video/x-msvideo" => Some("avi"),
+        "video/mp2t" => Some("ts"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/flac" => Some("flac"),
+        "audio/mp4" | "audio/x-m4a" => Some("m4a"),
+        "audio/ogg" => Some("ogg"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        "audio/aac" => Some("aac"),
+        "audio/opus" => Some("opus"),
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/svg+xml" => Some("svg"),
+        "image/bmp" => Some("bmp"),
+        "image/avif" => Some("avif"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        "application/pdf" => Some("pdf"),
+        "application/zip" | "application/x-zip-compressed" => Some("zip"),
+        "application/x-xz" => Some("xz"),
+        "application/gzip" | "application/x-gzip" => Some("gz"),
+        "application/x-bzip2" => Some("bz2"),
+        "application/x-7z-compressed" => Some("7z"),
+        "application/x-rar-compressed" | "application/vnd.rar" => Some("rar"),
+        "application/x-tar" => Some("tar"),
+        "application/vnd.android.package-archive" => Some("apk"),
+        "application/epub+zip" => Some("epub"),
+        "application/json" => Some("json"),
+        "text/plain" => Some("txt"),
+        _ => None,
+    }
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let m = m as i64;
+    let d = d as i64;
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn parse_http_date(raw: &str) -> Option<std::time::SystemTime> {
+    // Parse IMF-fixdate / RFC 2822: e.g. "Mon, 29 Dec 2026 09:05:48 GMT"
+    let s = raw.trim();
+    let after_comma = s.split(',').nth(1).unwrap_or(s).trim();
+    let parts: Vec<&str> = after_comma.split_whitespace().collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let day: u32 = parts[0].parse().ok()?;
+    let month: u32 = match parts[1].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[2].parse().ok()?;
+    let mut hms = parts[3].split(':');
+    let hour: u64 = hms.next()?.parse().ok()?;
+    let min: u64 = hms.next()?.parse().ok()?;
+    let sec: u64 = hms.next()?.parse().ok()?;
+    if !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if days < 0 {
+        return None;
+    }
+    let total_secs = (days as u64)
+        .checked_mul(86_400)?
+        .checked_add(hour * 3_600 + min * 60 + sec)?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(total_secs))
+}
+
+pub fn resolve_filename_with_options(
+    override_name: Option<&str>,
+    content_disposition: Option<&str>,
+    final_url: &str,
+    original_url: &str,
+    use_server_filename: bool,
+    server_mime: Option<&str>,
+) -> String {
+    let mut name = if let Some(ov) = override_name.map(str::trim).filter(|s| !s.is_empty()) {
+        sanitize_filename(ov)
+    } else if use_server_filename {
+        content_disposition
+            .and_then(parse_content_disposition)
+            .map(|n| sanitize_filename(&n))
+            .or_else(|| {
+                filename_from_url(final_url)
+                    .or_else(|| filename_from_url(original_url))
+                    .map(|n| sanitize_filename(&n))
+            })
+            .unwrap_or_else(|| "download".to_string())
+    } else {
+        filename_from_url(original_url)
+            .or_else(|| filename_from_url(final_url))
+            .map(|n| sanitize_filename(&n))
+            .unwrap_or_else(|| "download".to_string())
+    };
+
+    if !name.contains('.') {
+        if let Some(ext) = server_mime.and_then(extension_from_mime) {
+            name = format!("{name}.{ext}");
+        }
+    }
+    name
+}
+
 pub fn resolve_filename(
     override_name: Option<&str>,
     content_disposition: Option<&str>,
     final_url: &str,
     original_url: &str,
 ) -> String {
-    if let Some(name) = override_name {
-        let trimmed = name.trim();
-        if !trimmed.is_empty() {
-            return sanitize_filename(trimmed);
-        }
-    }
-    if let Some(cd) = content_disposition {
-        if let Some(name) = parse_content_disposition(cd) {
-            return sanitize_filename(&name);
-        }
-    }
-    if let Some(name) = filename_from_url(final_url).or_else(|| filename_from_url(original_url)) {
-        return sanitize_filename(&name);
-    }
-    "download".to_string()
+    resolve_filename_with_options(
+        override_name,
+        content_disposition,
+        final_url,
+        original_url,
+        true,
+        None,
+    )
 }
 
 fn header_str(headers: &HeaderMap, name: &reqwest::header::HeaderName) -> Option<String> {
@@ -288,6 +410,16 @@ pub async fn probe_url(
     client: &Client,
     url: &str,
     custom_headers: &HashMap<String, String>,
+) -> Result<ProbeResult, String> {
+    probe_url_with_options(client, url, custom_headers, true, true).await
+}
+
+pub async fn probe_url_with_options(
+    client: &Client,
+    url: &str,
+    custom_headers: &HashMap<String, String>,
+    use_server_filename: bool,
+    use_server_mime: bool,
 ) -> Result<ProbeResult, String> {
     let parsed = Url::parse(url.trim()).map_err(|e| format!("Invalid URL: {e}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -402,7 +534,15 @@ pub async fn probe_url(
         drop(resp);
     }
 
-    let filename = resolve_filename(None, content_disposition.as_deref(), &final_url, url);
+    let effective_mime = if use_server_mime { mime } else { None };
+    let filename = resolve_filename_with_options(
+        None,
+        content_disposition.as_deref(),
+        &final_url,
+        url,
+        use_server_filename,
+        effective_mime.as_deref(),
+    );
 
     Ok(ProbeResult {
         final_url,
@@ -411,6 +551,6 @@ pub async fn probe_url(
         supports_range,
         etag,
         last_modified,
-        mime,
+        mime: effective_mime,
     })
 }

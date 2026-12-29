@@ -8,6 +8,7 @@ export type TaskStatus =
 export type ProgressStyle = "bar" | "grid";
 export type ProxyMode = "system" | "none" | "custom";
 export type VerifyEffect = "wave" | "confetti" | "none";
+export type FileConflictPolicy = "rename" | "overwrite" | "skip";
 export type CategoryMethod = "extension" | "mime" | "signature";
 export type HashAlgorithm =
   | "crc32"
@@ -89,7 +90,19 @@ export interface DownloadTask {
   createdAt: number;
   startedAt: number | null;
   completedAt: number | null;
+  fileMissing?: boolean;
   stats: TaskStats;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  tagName: string;
+  releaseUrl: string;
+  downloadUrl: string | null;
+  publishedAt: string | null;
+  prerelease: boolean;
 }
 
 export interface AddTaskRequest {
@@ -136,6 +149,14 @@ export interface AppSettings {
   categoryPriority: CategoryMethod[];
   categoryRules: CategoryRule[];
   headerOverrides: HeaderOverride[];
+  useServerFilename: boolean;
+  useServerMime: boolean;
+  fileConflict: FileConflictPolicy;
+  preallocateFile: boolean;
+  keepServerTimestamp: boolean;
+  maxRetries: number;
+  timeoutSecs: number;
+  ignoreTlsErrors: boolean;
 }
 
 export interface ProgressTick {

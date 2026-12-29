@@ -1,4 +1,5 @@
 import CloseRounded from "@mui/icons-material/CloseRounded";
+import DragIndicatorRounded from "@mui/icons-material/DragIndicatorRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
 import RemoveRounded from "@mui/icons-material/RemoveRounded";
 import VerifiedUserRounded from "@mui/icons-material/VerifiedUserRounded";
@@ -15,7 +16,13 @@ import {
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dict } from "../i18n";
-import { api, onCaptureSwitch, onProgress, onTaskUpdated } from "../lib/api";
+import {
+  api,
+  onCaptureSwitch,
+  onProgress,
+  onTasksChanged,
+  onTaskUpdated,
+} from "../lib/api";
 import {
   formatBytes,
   formatDuration,
@@ -306,6 +313,17 @@ export function CaptureWindow({
       })
     );
 
+    attach(
+      onTasksChanged(() => {
+        api
+          .getTask(activeTaskId)
+          .then((t) => {
+            if (!cancelled && t) setTask(t);
+          })
+          .catch(() => {});
+      })
+    );
+
     return () => {
       cancelled = true;
       for (const fn of unlisteners) fn();
@@ -362,6 +380,31 @@ export function CaptureWindow({
   const isQueued = task?.status === "queued";
   const isCompleted = task?.status === "completed";
   const isError = task?.status === "error";
+  const isMissing = isCompleted && Boolean(task?.fileMissing);
+
+  const handleDragMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || !task || isMissing) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let started = false;
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", cleanup);
+    };
+    const onMove = (ev: MouseEvent) => {
+      if (started) return;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (dx * dx + dy * dy >= 16) {
+        started = true;
+        cleanup();
+        void api.startDragTaskFile(task.id);
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+  };
   const hasTotal = task?.totalSize !== null && (task?.totalSize ?? 0) > 0;
   const pct =
     task && hasTotal
@@ -1148,14 +1191,41 @@ export function CaptureWindow({
                   <Button
                     variant="outlined"
                     size="small"
+                    disabled={isMissing}
                     onClick={() => void api.revealTaskFile(task.id)}
                     sx={{ height: 30, px: 1.5, fontSize: 12 }}
                   >
                     {dict.showInFolder}
                   </Button>
+                  <Tooltip title={isMissing ? dict.fileMissing : dict.dragToMoveTip}>
+                    <span>
+                      <Button
+                        variant="outlined"
+                        size="small"
+                        disabled={isMissing}
+                        onMouseDown={handleDragMouseDown}
+                        startIcon={
+                          <DragIndicatorRounded
+                            sx={{ fontSize: "15px !important" }}
+                          />
+                        }
+                        sx={{
+                          height: 30,
+                          px: 1.15,
+                          fontSize: 12,
+                          cursor: isMissing ? "default" : "grab",
+                          "&:active": { cursor: isMissing ? "default" : "grabbing" },
+                          "& .MuiButton-startIcon": { mr: 0.2, ml: -0.35 },
+                        }}
+                      >
+                        {dict.dragToMove}
+                      </Button>
+                    </span>
+                  </Tooltip>
                   <Tooltip title={dict.verify}>
                     <IconButton
                       aria-label={dict.verify}
+                      disabled={isMissing}
                       onClick={handleToggleVerify}
                       sx={{
                         width: 30,
@@ -1174,6 +1244,7 @@ export function CaptureWindow({
                   <Button
                     variant="contained"
                     size="small"
+                    disabled={isMissing}
                     onClick={() => void api.openTaskFile(task.id)}
                     sx={{ height: 30, px: 1.75, fontSize: 12 }}
                   >

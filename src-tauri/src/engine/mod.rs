@@ -18,11 +18,11 @@ use crate::engine::hls::{is_hls_url_or_mime, run_hls_download};
 use crate::engine::limiter::{SpeedLimiter, SpeedMeter};
 use crate::engine::media::{is_video_page_url, resolve_media_url};
 use crate::engine::probe::{
-    apply_default_user_agent, apply_header_overrides, filename_from_url, probe_url,
-    sanitize_filename, sanitize_headers,
+    apply_default_user_agent, apply_header_overrides, filename_from_url, parse_http_date,
+    probe_url, probe_url_with_options, sanitize_filename, sanitize_headers,
 };
-use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
-use crate::engine::writer::{finalize_file, unique_file_path};
+use crate::engine::worker::{run_download, DownloadOptions, RunOutcome, SharedProgress};
+use crate::engine::writer::{finalize_file_with_policy, unique_file_path};
 use crate::models::{
     AddTaskRequest, AppSettings, CategoryRule, DownloadTask, GlobalStats, HeaderOverride,
     ProbeResult, ProgressTick, SpeedSample, TaskStats, TaskStatus,
@@ -152,7 +152,8 @@ pub fn now_millis() -> i64 {
 
 pub fn build_http_client(settings: &AppSettings) -> Result<Client, String> {
     let mut builder = Client::builder()
-        .connect_timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(settings.timeout_secs.clamp(5, 120)))
+        .danger_accept_invalid_certs(settings.ignore_tls_errors)
         .pool_max_idle_per_host(16)
         .redirect(reqwest::redirect::Policy::limited(10));
 
@@ -313,7 +314,7 @@ impl DownloadEngine {
         engine
     }
 
-    async fn http_client(&self) -> Client {
+    pub async fn http_client(&self) -> Client {
         self.inner.state.read().await.client.clone()
     }
 
@@ -462,13 +463,35 @@ impl DownloadEngine {
     }
 
     pub async fn list_tasks(&self) -> Vec<DownloadTask> {
-        let st = self.inner.state.read().await;
-        st.tasks.clone()
+        let tasks = {
+            let st = self.inner.state.read().await;
+            st.tasks.clone()
+        };
+        tokio::task::spawn_blocking(move || {
+            let mut list = tasks;
+            for t in &mut list {
+                t.file_missing = t.status == TaskStatus::Completed
+                    && !Path::new(&t.file_path).exists();
+            }
+            list
+        })
+        .await
+        .unwrap_or_default()
     }
 
     pub async fn get_task(&self, id: &str) -> Option<DownloadTask> {
-        let st = self.inner.state.read().await;
-        st.tasks.iter().find(|t| t.id == id).cloned()
+        let task = {
+            let st = self.inner.state.read().await;
+            st.tasks.iter().find(|t| t.id == id).cloned()
+        }?;
+        tokio::task::spawn_blocking(move || {
+            let mut t = task;
+            t.file_missing =
+                t.status == TaskStatus::Completed && !Path::new(&t.file_path).exists();
+            t
+        })
+        .await
+        .ok()
     }
 
     pub async fn summary(&self) -> (usize, u64) {
@@ -521,6 +544,11 @@ impl DownloadEngine {
         next.category_priority = normalize_category_priority(next.category_priority);
         next.category_rules = normalize_category_rules(next.category_rules);
         next.header_overrides = normalize_header_overrides(next.header_overrides);
+        if !matches!(next.file_conflict.as_str(), "rename" | "overwrite" | "skip") {
+            next.file_conflict = "rename".to_string();
+        }
+        next.max_retries = next.max_retries.min(10);
+        next.timeout_secs = next.timeout_secs.clamp(5, 120);
         if next.download_dir.trim().is_empty() {
             next.download_dir = crate::storage::default_download_dir()
                 .to_string_lossy()
@@ -643,6 +671,7 @@ impl DownloadEngine {
             started_at: None,
             completed_at: None,
             filename_locked: has_override_name,
+            file_missing: false,
             stats: TaskStats::default(),
         };
 
@@ -1177,7 +1206,12 @@ impl DownloadEngine {
             } else if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
                 run_hls_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
             } else {
-                run_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
+                let opts = DownloadOptions {
+                    max_retries: settings.max_retries,
+                    preallocate: settings.preallocate_file,
+                    conflict_policy: settings.file_conflict.clone(),
+                };
+                run_download(client, task, segs_cfg, limiter, cancel, progress.clone(), opts).await
             };
 
             let (dl, total, segs) = progress.snapshot();
@@ -1237,7 +1271,11 @@ impl DownloadEngine {
                                         );
                                         if resolved_path.parent() != Some(target_dir.as_path()) {
                                             let dest = target_dir.join(&resolved_name);
-                                            if let Ok(moved) = finalize_file(&resolved_path, &dest) {
+                                            if let Ok(moved) = finalize_file_with_policy(
+                                                &resolved_path,
+                                                &dest,
+                                                &settings.file_conflict,
+                                            ) {
                                                 resolved_save_dir =
                                                     target_dir.to_string_lossy().to_string();
                                                 resolved_name = moved
@@ -1246,6 +1284,18 @@ impl DownloadEngine {
                                                     .unwrap_or(resolved_name);
                                                 resolved_path = moved;
                                             }
+                                        }
+                                    }
+                                }
+
+                                if settings.keep_server_timestamp {
+                                    if let Some(ref lm) = t.last_modified {
+                                        if let Some(ts) = parse_http_date(lm) {
+                                            let p = resolved_path.clone();
+                                            let _ = std::fs::File::options()
+                                                .write(true)
+                                                .open(&p)
+                                                .and_then(|f| f.set_modified(ts));
                                         }
                                     }
                                 }
@@ -1290,6 +1340,7 @@ impl DownloadEngine {
                                 t.downloaded = total_size;
                                 t.status = TaskStatus::Completed;
                                 t.completed_at = Some(now_millis());
+                                t.file_missing = false;
                                 t.error = None;
                                 completed_snapshot = Some(t.clone());
                             }
@@ -1381,9 +1432,16 @@ impl DownloadEngine {
         cancel: CancellationToken,
         progress: SharedProgress,
     ) -> RunOutcome {
+        let settings = self.get_settings().await;
         let probed = tokio::select! {
             _ = cancel.cancelled() => return RunOutcome::Paused,
-            r = probe_url(&client, &task.final_url, &task.headers) => r,
+            r = probe_url_with_options(
+                &client,
+                &task.final_url,
+                &task.headers,
+                settings.use_server_filename,
+                settings.use_server_mime,
+            ) => r,
         };
 
         let probe = match probed {
@@ -1391,13 +1449,16 @@ impl DownloadEngine {
             Err(e) => return RunOutcome::Failed(e),
         };
 
-        let settings = self.get_settings().await;
         task.final_url = probe.final_url;
         task.total_size = probe.total_size;
         task.supports_range = probe.supports_range;
         task.etag = probe.etag;
         task.last_modified = probe.last_modified;
-        task.mime = probe.mime;
+        task.mime = if settings.use_server_mime {
+            probe.mime
+        } else {
+            None
+        };
 
         if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
             self.apply_hls_meta(&mut task, name_hint, &settings).await;
@@ -1430,7 +1491,21 @@ impl DownloadEngine {
         };
         let _ = fs::create_dir_all(&save_dir_path);
 
-        let final_path = unique_file_path(&save_dir_path, &desired);
+        let final_path = match settings.file_conflict.as_str() {
+            "skip" => {
+                let candidate = save_dir_path.join(&desired);
+                if candidate.exists() {
+                    let existing_len = fs::metadata(&candidate).map(|m| m.len()).unwrap_or(0);
+                    return RunOutcome::Completed {
+                        final_path: candidate,
+                        total_size: existing_len,
+                    };
+                }
+                candidate
+            }
+            "overwrite" => save_dir_path.join(&desired),
+            _ => unique_file_path(&save_dir_path, &desired),
+        };
         task.filename = final_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1469,7 +1544,12 @@ impl DownloadEngine {
             self.inner.sink.on_task_updated(u);
         }
 
-        run_download(client, task, segs_cfg, limiter, cancel, progress).await
+        let opts = DownloadOptions {
+            max_retries: settings.max_retries,
+            preallocate: settings.preallocate_file,
+            conflict_policy: settings.file_conflict.clone(),
+        };
+        run_download(client, task, segs_cfg, limiter, cancel, progress, opts).await
     }
 
     pub async fn persist_now(&self) {

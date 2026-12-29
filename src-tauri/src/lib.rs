@@ -515,6 +515,9 @@ pub fn run() {
             commands::reveal_task_file,
             commands::get_runtime_status,
             commands::window_hide_to_tray,
+            commands::check_for_updates,
+            commands::open_external_url,
+            commands::start_drag_task_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Carbon");

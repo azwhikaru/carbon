@@ -27,10 +27,12 @@ import type {
   AppSettings,
   CategoryMethod,
   CategoryRule,
+  FileConflictPolicy,
   GlobalStats,
   HeaderOverride,
   ProgressStyle,
   ProxyMode,
+  UpdateInfo,
   VerifyEffect,
 } from "../types";
 
@@ -98,6 +100,23 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
 
   // Lifetime statistics panel data
   const [globalStats, setGlobalStats] = useState<GlobalStats | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateError, setUpdateError] = useState(false);
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateError(false);
+    try {
+      const info = await api.checkForUpdates();
+      setUpdateInfo(info);
+    } catch {
+      setUpdateError(true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
   useEffect(() => {
     if (tab !== "stats") return;
     let cancelled = false;
@@ -464,6 +483,84 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
               checked={settings.startMinimized}
               onChange={(v) => patch("startMinimized", v)}
             />
+            <Divider />
+            <ToggleRow
+              label={dict.useServerFilename}
+              checked={settings.useServerFilename}
+              onChange={(v) => patch("useServerFilename", v)}
+            />
+            <Divider />
+            <ToggleRow
+              label={dict.useServerMime}
+              checked={settings.useServerMime}
+              onChange={(v) => patch("useServerMime", v)}
+            />
+            <Divider />
+            <Row label={dict.fileConflict}>
+              <PillGroup
+                value={settings.fileConflict}
+                options={[
+                  { value: "rename" as FileConflictPolicy, label: dict.conflictRename },
+                  { value: "overwrite" as FileConflictPolicy, label: dict.conflictOverwrite },
+                  { value: "skip" as FileConflictPolicy, label: dict.conflictSkip },
+                ]}
+                onChange={(v) => patch("fileConflict", v)}
+              />
+            </Row>
+            <Divider />
+            <ToggleRow
+              label={dict.preallocateFile}
+              checked={settings.preallocateFile}
+              onChange={(v) => patch("preallocateFile", v)}
+            />
+            <Divider />
+            <ToggleRow
+              label={dict.keepServerTimestamp}
+              checked={settings.keepServerTimestamp}
+              onChange={(v) => patch("keepServerTimestamp", v)}
+            />
+            <Divider />
+            <Row label={dict.updates}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                <Typography
+                  className="tabular"
+                  sx={{ fontSize: 12, color: "text.secondary" }}
+                >
+                  {`v${updateInfo?.currentVersion ?? "0.1.0"}`}
+                </Typography>
+                {updateError ? (
+                  <Typography sx={{ fontSize: 11.5, color: "error.main" }}>
+                    {dict.checkFailed}
+                  </Typography>
+                ) : updateInfo?.hasUpdate ? (
+                  <Button
+                    variant="contained"
+                    size="small"
+                    onClick={() =>
+                      void api.openExternalUrl(
+                        updateInfo.downloadUrl || updateInfo.releaseUrl
+                      )
+                    }
+                    sx={{ height: 26, px: 1.25, fontSize: 11.5 }}
+                  >
+                    {`${dict.updateAvailable} v${updateInfo.latestVersion}`}
+                  </Button>
+                ) : updateInfo ? (
+                  <Typography sx={{ fontSize: 11.5, color: "success.main" }}>
+                    {dict.upToDate}
+                  </Typography>
+                ) : null}
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdate()}
+                  sx={{ height: 26, px: 1.25, fontSize: 11.5 }}
+                >
+                  {dict.checkUpdate}
+                </Button>
+              </Box>
+            </Row>
           </Box>
         )}
 
@@ -864,6 +961,32 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                 )}
               </Box>
             </Row>
+
+            <Divider />
+            <Row label={dict.maxRetries}>
+              <NumberInput
+                value={settings.maxRetries}
+                min={0}
+                max={10}
+                onCommit={(v) => patch("maxRetries", v)}
+              />
+            </Row>
+            <Divider />
+            <Row label={dict.timeoutSecs}>
+              <NumberInput
+                value={settings.timeoutSecs}
+                min={5}
+                max={120}
+                suffix="s"
+                onCommit={(v) => patch("timeoutSecs", v)}
+              />
+            </Row>
+            <Divider />
+            <ToggleRow
+              label={dict.ignoreTlsErrors}
+              checked={settings.ignoreTlsErrors}
+              onChange={(v) => patch("ignoreTlsErrors", v)}
+            />
 
             <Divider />
             <Box

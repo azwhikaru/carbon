@@ -164,7 +164,7 @@ export function DownloadList({
           onRowClick={(e) => onRowClick(task.id, e)}
           onToggleCheck={() => onToggleCheck(task.id)}
           onDoubleClick={() => {
-            if (task.status === "completed") onOpen(task.id);
+            if (task.status === "completed" && !task.fileMissing) onOpen(task.id);
             else onPopOut(task.id);
           }}
           onContextMenu={(e) => handleContextMenu(task, e)}
@@ -274,6 +274,7 @@ export function DownloadList({
                 menuAnchor.task.status === "completed" && (
                   <MenuItem
                     key="open"
+                    disabled={Boolean(menuAnchor.task.fileMissing)}
                     onClick={() => {
                       onOpen(menuAnchor.task.id);
                       closeMenu();
@@ -291,6 +292,7 @@ export function DownloadList({
                 menuAnchor.task.status === "completed" && (
                   <MenuItem
                     key="reveal"
+                    disabled={Boolean(menuAnchor.task.fileMissing)}
                     onClick={() => {
                       onReveal(menuAnchor.task.id);
                       closeMenu();
@@ -425,6 +427,7 @@ export function DownloadList({
                 menuAnchor.task.status === "completed" && (
                   <MenuItem
                     key="delfile"
+                    disabled={Boolean(menuAnchor.task.fileMissing)}
                     onClick={() => {
                       onDelete(menuAnchor.task.id, true);
                       closeMenu();

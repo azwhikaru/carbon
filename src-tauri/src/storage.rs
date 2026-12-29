@@ -87,6 +87,14 @@ impl Storage {
             crate::engine::classify::normalize_category_priority(settings.category_priority);
         settings.header_overrides =
             crate::engine::normalize_header_overrides(settings.header_overrides);
+        if !matches!(
+            settings.file_conflict.as_str(),
+            "rename" | "overwrite" | "skip"
+        ) {
+            settings.file_conflict = "rename".to_string();
+        }
+        settings.max_retries = settings.max_retries.min(10);
+        settings.timeout_secs = settings.timeout_secs.clamp(5, 120);
         if settings.download_dir.trim().is_empty() {
             settings.download_dir = default_download_dir().to_string_lossy().to_string();
         }
