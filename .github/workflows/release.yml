@@ -67,6 +67,19 @@ jobs:
               });
               target = created.data;
             } else {
+              const oldAssets = await github.rest.repos.listReleaseAssets({
+                owner,
+                repo,
+                release_id: target.id,
+                per_page: 100,
+              });
+              for (const asset of oldAssets.data) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: asset.id,
+                });
+              }
               const updated = await github.rest.repos.updateRelease({
                 owner,
                 repo,
@@ -112,6 +125,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Sync version from release tag
+        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.tag_name }}"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -168,6 +184,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Sync version from release tag
+        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.tag_name }}"
 
       - name: Pack and verify CRX3 and ZIP
         env:

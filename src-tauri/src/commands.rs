@@ -22,6 +22,8 @@ pub struct AppState {
 pub struct RuntimeStatus {
     pub platform: &'static str,
     pub browser_connected: bool,
+    pub version: &'static str,
+    pub build_sha: &'static str,
 }
 
 #[tauri::command]
@@ -367,6 +369,8 @@ pub async fn get_runtime_status(state: State<'_, AppState>) -> Result<RuntimeSta
     Ok(RuntimeStatus {
         platform,
         browser_connected: state.bridge.is_browser_connected(),
+        version: env!("CARGO_PKG_VERSION"),
+        build_sha: env!("CARBON_BUILD_SHA"),
     })
 }
 

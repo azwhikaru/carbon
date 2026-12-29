@@ -177,6 +177,8 @@ export interface ProgressTick {
 export interface RuntimeStatus {
   platform: string;
   browserConnected: boolean;
+  version: string;
+  buildSha: string;
 }
 
 export interface BridgeConfirmPayload {

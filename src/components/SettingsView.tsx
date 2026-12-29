@@ -101,9 +101,26 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
 
   // Lifetime statistics panel data
   const [globalStats, setGlobalStats] = useState<GlobalStats | null>(null);
+  const [appVersion, setAppVersion] = useState("");
+  const [buildSha, setBuildSha] = useState("");
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateError, setUpdateError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getRuntimeStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setAppVersion(status.version);
+        setBuildSha(status.buildSha);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleCheckUpdate = async () => {
     if (checkingUpdate) return;
@@ -542,7 +559,14 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                   className="tabular"
                   sx={{ fontSize: 12, color: "text.secondary" }}
                 >
-                  {`v${updateInfo?.currentVersion ?? "0.1.0"}`}
+                  {(() => {
+                    const ver = updateInfo?.currentVersion || appVersion;
+                    if (!ver) return "";
+                    const sha = updateInfo?.buildSha || buildSha;
+                    return settings.updateChannel === "rolling" && sha
+                      ? `v${ver} (${sha})`
+                      : `v${ver}`;
+                  })()}
                 </Typography>
                 {updateError ? (
                   <Typography sx={{ fontSize: 11.5, color: "error.main" }}>
