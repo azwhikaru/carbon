@@ -1,10 +1,10 @@
+import { Box, CssBaseline, ThemeProvider } from "@mui/material";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DownloadList } from "./components/DownloadList";
 import { NewTaskDialog } from "./components/NewTaskDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StatusBar } from "./components/StatusBar";
-import { TitleBar } from "./components/TitleBar";
-import { TopBar } from "./components/TopBar";
+import { Toolbar } from "./components/Toolbar";
 import { getDict, resolveLang } from "./i18n";
 import {
   api,
@@ -14,6 +14,7 @@ import {
   onTaskUpdated,
 } from "./lib/api";
 import { isHttpUrl } from "./lib/format";
+import { createCarbonTheme } from "./theme";
 import type {
   AddTaskRequest,
   AppSettings,
@@ -52,6 +53,9 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [platform, setPlatform] = useState("windows");
   const [browserConnected, setBrowserConnected] = useState(false);
+  const [systemDark, setSystemDark] = useState(() =>
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
 
   const [tab, setTab] = useState<FilterTab>("all");
   const [search, setSearch] = useState("");
@@ -65,24 +69,24 @@ export default function App() {
     [settings.language]
   );
 
-  // Sync theme attribute with preference + OS setting
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const resolved =
-        settings.theme === "system"
-          ? mq.matches
-            ? "dark"
-            : "light"
-          : settings.theme;
-      document.documentElement.setAttribute("data-theme", resolved);
-    };
-    apply();
-    if (settings.theme === "system") {
-      mq.addEventListener("change", apply);
-      return () => mq.removeEventListener("change", apply);
-    }
-  }, [settings.theme]);
+    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
+
+  const resolvedMode: "light" | "dark" =
+    settings.theme === "system"
+      ? systemDark
+        ? "dark"
+        : "light"
+      : settings.theme;
+
+  const muiTheme = useMemo(
+    () => createCarbonTheme(resolvedMode),
+    [resolvedMode]
+  );
 
   const refreshTasks = useCallback(async () => {
     try {
@@ -103,7 +107,6 @@ export default function App() {
     }
   }, []);
 
-  // Initial load + event subscriptions
   useEffect(() => {
     void refreshTasks();
     void refreshStatus();
@@ -184,44 +187,46 @@ export default function App() {
     };
   }, [refreshTasks, refreshStatus]);
 
-  const counts = useMemo(() => {
-    let active = 0;
-    let completed = 0;
-    for (const t of tasks) {
-      if (t.status === "completed") completed++;
-      else active++;
-    }
-    return { all: tasks.length, active, completed };
-  }, [tasks]);
-
-  const { downloadingCount, pausedCount, totalSpeed } = useMemo(() => {
-    let dl = 0;
-    let paused = 0;
-    let speed = 0;
-    for (const t of tasks) {
-      if (t.status === "downloading" || t.status === "queued") {
-        dl++;
-        speed += t.speed || 0;
-      } else if (t.status === "paused") {
-        paused++;
+  const { downloadingCount, pausedCount, completedCount, totalSpeed } =
+    useMemo(() => {
+      let dl = 0;
+      let paused = 0;
+      let completed = 0;
+      let speed = 0;
+      for (const t of tasks) {
+        if (t.status === "completed") {
+          completed++;
+        } else if (t.status === "downloading" || t.status === "queued") {
+          dl++;
+          speed += t.speed || 0;
+        } else if (t.status === "paused") {
+          paused++;
+        }
       }
-    }
-    return { downloadingCount: dl, pausedCount: paused, totalSpeed: speed };
-  }, [tasks]);
+      return {
+        downloadingCount: dl,
+        pausedCount: paused,
+        completedCount: completed,
+        totalSpeed: speed,
+      };
+    }, [tasks]);
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tasks.filter((t) => {
       if (tab === "active" && t.status === "completed") return false;
       if (tab === "completed" && t.status !== "completed") return false;
-      if (q && !t.filename.toLowerCase().includes(q) && !t.url.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !t.filename.toLowerCase().includes(q) &&
+        !t.url.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
     });
   }, [tasks, tab, search]);
 
-  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -310,7 +315,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [filteredTasks, selectedId, newDialog, settingsOpen, searchOpen]);
 
-  // Drag & drop URL support
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const raw =
@@ -329,91 +333,102 @@ export default function App() {
     await refreshTasks();
   };
 
-  const handleSaveSettings = async (next: AppSettings) => {
-    const saved = await api.updateSettings(next);
-    setSettings(saved);
+  // Instant auto-save with optimistic state update
+  const handleSettingsChange = async (next: AppSettings) => {
+    setSettings(next);
+    try {
+      const saved = await api.updateSettings(next);
+      setSettings(saved);
+    } catch {
+      // ignore
+    }
   };
 
   const handleCycleSpeedLimit = async () => {
     const idx = QUICK_LIMITS.indexOf(settings.speedLimitBps);
     const nextBps = QUICK_LIMITS[(idx + 1) % QUICK_LIMITS.length];
-    await handleSaveSettings({ ...settings, speedLimitBps: nextBps });
+    await handleSettingsChange({ ...settings, speedLimitBps: nextBps });
   };
 
   return (
-    <div
-      className="flex h-screen w-screen flex-col overflow-hidden"
-      style={{ background: "var(--bg)", color: "var(--text)" }}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={handleDrop}
-    >
-      <TitleBar
-        platform={platform}
-        dict={dict}
-        onHide={() => void api.hideToTray()}
-      />
-
-      <TopBar
-        tab={tab}
-        onTabChange={setTab}
-        counts={counts}
-        search={search}
-        searchOpen={searchOpen}
-        onSearchOpen={setSearchOpen}
-        onSearchChange={setSearch}
-        onOpenNew={() => setNewDialog({})}
-        onOpenSettings={() => setSettingsOpen(true)}
-        dict={dict}
-      />
-
-      <DownloadList
-        tasks={filteredTasks}
-        selectedId={selectedId}
-        dict={dict}
-        onSelect={setSelectedId}
-        onOpenNew={() => setNewDialog({})}
-        onPause={(id) => void api.pauseDownload(id)}
-        onResume={(id) => void api.resumeDownload(id)}
-        onRetry={(id) => void api.retryDownload(id)}
-        onOpen={(id) => void api.openTaskFile(id)}
-        onReveal={(id) => void api.revealTaskFile(id)}
-        onDelete={(id, deleteFile) => void api.deleteDownload(id, deleteFile)}
-      />
-
-      <StatusBar
-        totalSpeed={totalSpeed}
-        activeCount={downloadingCount}
-        pausedCount={pausedCount}
-        completedCount={counts.completed}
-        speedLimitBps={settings.speedLimitBps}
-        browserConnected={browserConnected}
-        dict={dict}
-        onPauseAll={() => void api.pauseAll()}
-        onResumeAll={() => void api.resumeAll()}
-        onClearCompleted={() => void api.clearCompleted()}
-        onCycleSpeedLimit={() => void handleCycleSpeedLimit()}
-      />
-
-      {newDialog && (
-        <NewTaskDialog
-          initialUrl={newDialog.url}
-          initialFilename={newDialog.filename}
-          initialHeaders={newDialog.headers}
-          defaultDir={settings.downloadDir}
+    <ThemeProvider theme={muiTheme}>
+      <CssBaseline />
+      <Box
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDrop}
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          height: "100vh",
+          width: "100vw",
+          overflow: "hidden",
+          bgcolor: "background.default",
+        }}
+      >
+        <Toolbar
+          platform={platform}
+          tab={tab}
+          onTabChange={setTab}
+          activeCount={downloadingCount}
+          search={search}
+          searchOpen={searchOpen}
+          onSearchOpen={setSearchOpen}
+          onSearchChange={setSearch}
+          onOpenNew={() => setNewDialog({})}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onHide={() => void api.hideToTray()}
           dict={dict}
-          onClose={() => setNewDialog(null)}
-          onSubmit={handleAddDownload}
         />
-      )}
 
-      {settingsOpen && (
-        <SettingsDialog
-          settings={settings}
+        <DownloadList
+          tasks={filteredTasks}
+          selectedId={selectedId}
           dict={dict}
-          onClose={() => setSettingsOpen(false)}
-          onSave={handleSaveSettings}
+          onSelect={setSelectedId}
+          onOpenNew={() => setNewDialog({})}
+          onPause={(id) => void api.pauseDownload(id)}
+          onResume={(id) => void api.resumeDownload(id)}
+          onRetry={(id) => void api.retryDownload(id)}
+          onOpen={(id) => void api.openTaskFile(id)}
+          onReveal={(id) => void api.revealTaskFile(id)}
+          onDelete={(id, deleteFile) => void api.deleteDownload(id, deleteFile)}
         />
-      )}
-    </div>
+
+        <StatusBar
+          totalSpeed={totalSpeed}
+          activeCount={downloadingCount}
+          pausedCount={pausedCount}
+          completedCount={completedCount}
+          speedLimitBps={settings.speedLimitBps}
+          browserConnected={browserConnected}
+          dict={dict}
+          onPauseAll={() => void api.pauseAll()}
+          onResumeAll={() => void api.resumeAll()}
+          onClearCompleted={() => void api.clearCompleted()}
+          onCycleSpeedLimit={() => void handleCycleSpeedLimit()}
+        />
+
+        {newDialog && (
+          <NewTaskDialog
+            initialUrl={newDialog.url}
+            initialFilename={newDialog.filename}
+            initialHeaders={newDialog.headers}
+            defaultDir={settings.downloadDir}
+            dict={dict}
+            onClose={() => setNewDialog(null)}
+            onSubmit={handleAddDownload}
+          />
+        )}
+
+        {settingsOpen && (
+          <SettingsDialog
+            settings={settings}
+            dict={dict}
+            onClose={() => setSettingsOpen(false)}
+            onChange={handleSettingsChange}
+          />
+        )}
+      </Box>
+    </ThemeProvider>
   );
 }

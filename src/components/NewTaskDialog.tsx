@@ -1,4 +1,17 @@
-import { Folder, Loader2 } from "lucide-react";
+import DownloadRounded from "@mui/icons-material/DownloadRounded";
+import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
+import InsertDriveFileRounded from "@mui/icons-material/InsertDriveFileRounded";
+import LinkRounded from "@mui/icons-material/LinkRounded";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Dialog,
+  InputBase,
+  Stack,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { api } from "../lib/api";
@@ -24,6 +37,7 @@ export function NewTaskDialog({
   onClose,
   onSubmit,
 }: NewTaskDialogProps) {
+  const theme = useTheme();
   const [url, setUrl] = useState(initialUrl);
   const [filename, setFilename] = useState(initialFilename);
   const [saveDir, setSaveDir] = useState(defaultDir);
@@ -106,148 +120,152 @@ export function NewTaskDialog({
   };
 
   const valid = isHttpUrl(url);
+  const fieldBg =
+    theme.palette.mode === "dark"
+      ? "rgba(255,255,255,0.07)"
+      : "rgba(0,0,0,0.045)";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "var(--overlay)" }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-[440px] rounded-2xl border p-5"
-        style={{
-          background: "var(--surface)",
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow)",
-        }}
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-[14px] font-semibold" style={{ color: "var(--text)" }}>
-            {dict.newTask}
-          </h2>
-          {probing ? (
-            <Loader2
-              size={14}
-              className="animate-spin"
-              style={{ color: "var(--text-faint)" }}
-            />
-          ) : (
-            size !== null && (
-              <span
-                className="tabular text-[12px]"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {formatBytes(size)}
-              </span>
-            )
-          )}
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-[11.5px] font-medium" style={{ color: "var(--text-muted)" }}>
-              {dict.url}
-            </span>
-            <input
-              ref={urlRef}
-              type="text"
+    <Dialog open onClose={onClose} fullWidth maxWidth={false} slotProps={{ paper: { sx: { maxWidth: 410 } } }}>
+      <Box component="form" onSubmit={handleSubmit} sx={{ p: 2.25 }}>
+        <Stack spacing={1.25}>
+          {/* URL */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              height: 40,
+              px: 1.5,
+              gap: 1.25,
+              borderRadius: "11px",
+              bgcolor: fieldBg,
+            }}
+          >
+            <LinkRounded sx={{ fontSize: 18, color: "text.secondary", flexShrink: 0 }} />
+            <InputBase
+              inputRef={urlRef}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://"
-              className="h-9 rounded-lg border px-2.5 text-[12.5px] outline-none"
-              style={{
-                background: "var(--bg)",
-                borderColor: "var(--border)",
+              sx={{
+                flex: 1,
+                bgcolor: "transparent",
+                fontSize: 13,
+                "& input": { p: 0 },
               }}
             />
-          </label>
+            {probing ? (
+              <CircularProgress size={14} sx={{ color: "text.secondary" }} />
+            ) : (
+              size !== null && (
+                <Typography
+                  className="tabular"
+                  sx={{
+                    flexShrink: 0,
+                    fontSize: 11.5,
+                    fontWeight: 500,
+                    color: "text.secondary",
+                  }}
+                >
+                  {formatBytes(size)}
+                </Typography>
+              )
+            )}
+          </Box>
 
-          <label className="flex flex-col gap-1">
-            <span className="text-[11.5px] font-medium" style={{ color: "var(--text-muted)" }}>
-              {dict.filename}
-            </span>
-            <input
-              type="text"
+          {/* Filename */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              height: 40,
+              px: 1.5,
+              gap: 1.25,
+              borderRadius: "11px",
+              bgcolor: fieldBg,
+            }}
+          >
+            <InsertDriveFileRounded
+              sx={{ fontSize: 17, color: "text.secondary", flexShrink: 0 }}
+            />
+            <InputBase
               value={filename}
               onChange={(e) => {
                 filenameEdited.current = true;
                 setFilename(e.target.value);
               }}
-              className="h-9 rounded-lg border px-2.5 text-[12.5px] outline-none"
-              style={{
-                background: "var(--bg)",
-                borderColor: "var(--border)",
+              sx={{
+                flex: 1,
+                bgcolor: "transparent",
+                fontSize: 13,
+                "& input": { p: 0 },
               }}
             />
-          </label>
+          </Box>
 
-          <div className="flex flex-col gap-1">
-            <span className="text-[11.5px] font-medium" style={{ color: "var(--text-muted)" }}>
-              {dict.saveTo}
-            </span>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={saveDir}
-                onChange={(e) => setSaveDir(e.target.value)}
-                className="h-9 min-w-0 flex-1 rounded-lg border px-2.5 text-[12px] outline-none"
-                style={{
-                  background: "var(--bg)",
-                  borderColor: "var(--border)",
-                }}
-              />
-              <button
-                type="button"
-                onClick={handleBrowse}
-                title={dict.browse}
-                aria-label={dict.browse}
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor: "var(--border)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <Folder size={15} strokeWidth={1.75} />
-              </button>
-            </div>
-          </div>
+          {/* Save directory */}
+          <Box
+            onClick={() => void handleBrowse()}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              height: 40,
+              px: 1.5,
+              gap: 1.25,
+              borderRadius: "11px",
+              bgcolor: fieldBg,
+              cursor: "pointer",
+              transition: "background-color 140ms ease",
+              "&:hover": {
+                bgcolor:
+                  theme.palette.mode === "dark"
+                    ? "rgba(255,255,255,0.1)"
+                    : "rgba(0,0,0,0.07)",
+              },
+            }}
+          >
+            <FolderOpenRounded
+              sx={{ fontSize: 17, color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography
+              noWrap
+              title={saveDir}
+              sx={{ flex: 1, fontSize: 12.5, color: "text.secondary" }}
+            >
+              {saveDir}
+            </Typography>
+          </Box>
 
           {error && (
-            <p className="text-[12px]" style={{ color: "var(--danger)" }}>
+            <Typography sx={{ fontSize: 12, color: "error.main", px: 0.5 }}>
               {error}
-            </p>
+            </Typography>
           )}
-        </div>
 
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 cursor-pointer rounded-lg border px-3.5 text-[12.5px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
-            style={{
-              borderColor: "var(--border)",
-              color: "var(--text)",
-            }}
-          >
-            {dict.cancel}
-          </button>
-          <button
-            type="submit"
-            disabled={!valid || submitting}
-            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-4 text-[12.5px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              background: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            {submitting && <Loader2 size={13} className="animate-spin" />}
-            <span>{dict.download}</span>
-          </button>
-        </div>
-      </form>
-    </div>
+          <Box sx={{ display: "flex", justifyContent: "flex-end", pt: 0.5 }}>
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={!valid || submitting}
+              aria-label={dict.download}
+              sx={{
+                minWidth: 52,
+                height: 36,
+                borderRadius: "999px",
+                px: 2.25,
+                boxShadow: "none",
+                "&:hover": { boxShadow: "none", filter: "brightness(1.06)" },
+              }}
+            >
+              {submitting ? (
+                <CircularProgress size={16} sx={{ color: "#FFFFFF" }} />
+              ) : (
+                <DownloadRounded sx={{ fontSize: 20 }} />
+              )}
+            </Button>
+          </Box>
+        </Stack>
+      </Box>
+    </Dialog>
   );
 }

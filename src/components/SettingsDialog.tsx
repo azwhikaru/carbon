@@ -1,292 +1,390 @@
-import { Folder } from "lucide-react";
-import { useState } from "react";
+import ContrastRounded from "@mui/icons-material/ContrastRounded";
+import DarkModeRounded from "@mui/icons-material/DarkModeRounded";
+import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
+import LaptopMacRounded from "@mui/icons-material/LaptopMacRounded";
+import LayersRounded from "@mui/icons-material/LayersRounded";
+import LightModeRounded from "@mui/icons-material/LightModeRounded";
+import NotificationsActiveRounded from "@mui/icons-material/NotificationsActiveRounded";
+import PowerSettingsNewRounded from "@mui/icons-material/PowerSettingsNewRounded";
+import SpeedRounded from "@mui/icons-material/SpeedRounded";
+import TranslateRounded from "@mui/icons-material/TranslateRounded";
+import ViewStreamRounded from "@mui/icons-material/ViewStreamRounded";
+import VisibilityOffRounded from "@mui/icons-material/VisibilityOffRounded";
+import CloseRounded from "@mui/icons-material/CloseRounded";
+import {
+  Box,
+  Dialog,
+  Divider,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import type { Dict } from "../i18n";
 import { api } from "../lib/api";
+import { AppleSwitch, subtleTrackBg } from "../theme";
 import type { AppSettings } from "../types";
 
 interface SettingsDialogProps {
   settings: AppSettings;
   dict: Dict;
   onClose: () => void;
-  onSave: (next: AppSettings) => Promise<void>;
+  onChange: (next: AppSettings) => Promise<void>;
 }
 
-const SEGMENT_OPTIONS = [1, 4, 8, 16, 32];
-const CONCURRENT_OPTIONS = [1, 2, 3, 5, 8];
-const LIMIT_OPTIONS: { labelKey?: "unlimited"; label?: string; bps: number }[] = [
-  { labelKey: "unlimited", bps: 0 },
-  { label: "1 MB/s", bps: 1 * 1024 * 1024 },
-  { label: "2 MB/s", bps: 2 * 1024 * 1024 },
-  { label: "5 MB/s", bps: 5 * 1024 * 1024 },
-  { label: "10 MB/s", bps: 10 * 1024 * 1024 },
-  { label: "25 MB/s", bps: 25 * 1024 * 1024 },
+const SEGMENT_PILLS = [4, 8, 16];
+const CONCURRENT_PILLS = [1, 3, 5];
+const LIMIT_PILLS = [
+  { label: "∞", bps: 0 },
+  { label: "2M", bps: 2 * 1024 * 1024 },
+  { label: "5M", bps: 5 * 1024 * 1024 },
+  { label: "10M", bps: 10 * 1024 * 1024 },
 ];
 
 export function SettingsDialog({
   settings,
   dict,
   onClose,
-  onSave,
+  onChange,
 }: SettingsDialogProps) {
-  const [draft, setDraft] = useState<AppSettings>({ ...settings });
-  const [saving, setSaving] = useState(false);
+  const theme = useTheme();
+  const isDark = theme.palette.mode === "dark";
 
   const patch = <K extends keyof AppSettings>(key: K, val: AppSettings[K]) => {
-    setDraft((prev) => ({ ...prev, [key]: val }));
+    void onChange({ ...settings, [key]: val });
   };
 
   const handleBrowse = async () => {
-    const picked = await api.pickFolder(draft.downloadDir);
+    const picked = await api.pickFolder(settings.downloadDir);
     if (picked) patch("downloadDir", picked);
   };
 
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      await onSave(draft);
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "var(--overlay)" }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Dialog
+      open
+      onClose={onClose}
+      fullWidth
+      maxWidth={false}
+      slotProps={{
+        paper: {
+          sx: {
+            maxWidth: 390,
+            bgcolor: "background.default",
+          },
+        },
       }}
     >
-      <div
-        className="w-full max-w-[440px] rounded-2xl border p-5"
-        style={{
-          background: "var(--surface)",
-          borderColor: "var(--border)",
-          boxShadow: "var(--shadow)",
-        }}
-      >
-        <h2
-          className="mb-4 text-[14px] font-semibold"
-          style={{ color: "var(--text)" }}
-        >
-          {dict.settings}
-        </h2>
-
-        <div className="flex flex-col divide-y" style={{ borderColor: "var(--border)" }}>
-          <Row label={dict.location}>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                className="max-w-[190px] truncate text-[12px]"
-                title={draft.downloadDir}
-                style={{ color: "var(--text-muted)" }}
-              >
-                {draft.downloadDir}
-              </span>
-              <button
-                type="button"
-                onClick={handleBrowse}
-                title={dict.browse}
-                aria-label={dict.browse}
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border transition-colors hover:bg-[var(--surface-hover)]"
-                style={{
-                  borderColor: "var(--border)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <Folder size={13} strokeWidth={1.8} />
-              </button>
-            </div>
-          </Row>
-
-          <Row label={dict.segments}>
-            <Select
-              value={String(draft.segments)}
-              onChange={(v) => patch("segments", Number(v))}
-              options={SEGMENT_OPTIONS.map((n) => ({
-                value: String(n),
-                label: String(n),
-              }))}
+      <Stack spacing={1.5} sx={{ p: 2 }}>
+        {/* Card 1: Download */}
+        <GroupCard>
+          <SettingRow
+            icon={<FolderOpenRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.location}
+            onClick={() => void handleBrowse()}
+          >
+            <Typography
+              noWrap
+              title={settings.downloadDir}
+              sx={{
+                maxWidth: 260,
+                fontSize: 12.5,
+                color: "text.secondary",
+                textAlign: "right",
+              }}
+            >
+              {settings.downloadDir}
+            </Typography>
+          </SettingRow>
+          <Divider />
+          <SettingRow
+            icon={<ViewStreamRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.segments}
+          >
+            <PillGroup
+              value={settings.segments}
+              options={SEGMENT_PILLS.map((n) => ({ value: n, label: String(n) }))}
+              onChange={(v) => patch("segments", v)}
             />
-          </Row>
-
-          <Row label={dict.concurrent}>
-            <Select
-              value={String(draft.maxConcurrent)}
-              onChange={(v) => patch("maxConcurrent", Number(v))}
-              options={CONCURRENT_OPTIONS.map((n) => ({
-                value: String(n),
-                label: String(n),
-              }))}
+          </SettingRow>
+          <Divider />
+          <SettingRow
+            icon={<LayersRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.concurrent}
+          >
+            <PillGroup
+              value={settings.maxConcurrent}
+              options={CONCURRENT_PILLS.map((n) => ({ value: n, label: String(n) }))}
+              onChange={(v) => patch("maxConcurrent", v)}
             />
-          </Row>
-
-          <Row label={dict.speedLimit}>
-            <Select
-              value={String(draft.speedLimitBps)}
-              onChange={(v) => patch("speedLimitBps", Number(v))}
-              options={LIMIT_OPTIONS.map((o) => ({
-                value: String(o.bps),
-                label: o.labelKey ? dict[o.labelKey] : o.label!,
-              }))}
+          </SettingRow>
+          <Divider />
+          <SettingRow
+            icon={<SpeedRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.speedLimit}
+          >
+            <PillGroup
+              value={settings.speedLimitBps}
+              options={LIMIT_PILLS.map((o) => ({ value: o.bps, label: o.label }))}
+              onChange={(v) => patch("speedLimitBps", v)}
             />
-          </Row>
+          </SettingRow>
+        </GroupCard>
 
-          <Row label={dict.browserCapture}>
-            <Select
-              value={draft.confirmBrowserDownloads ? "ask" : "auto"}
-              onChange={(v) => patch("confirmBrowserDownloads", v === "ask")}
+        {/* Card 2: Behavior */}
+        <GroupCard>
+          <ToggleRow
+            icon={<NotificationsActiveRounded sx={{ fontSize: 16 }} />}
+            label={dict.askFirst}
+            checked={settings.confirmBrowserDownloads}
+            onChange={(v) => patch("confirmBrowserDownloads", v)}
+          />
+          <Divider />
+          <ToggleRow
+            icon={<PowerSettingsNewRounded sx={{ fontSize: 16 }} />}
+            label={dict.launchAtLogin}
+            checked={settings.autoStart}
+            onChange={(v) => patch("autoStart", v)}
+          />
+          <Divider />
+          <ToggleRow
+            icon={<CloseRounded sx={{ fontSize: 16 }} />}
+            label={dict.closeToTray}
+            checked={settings.closeToTray}
+            onChange={(v) => patch("closeToTray", v)}
+          />
+          <Divider />
+          <ToggleRow
+            icon={<VisibilityOffRounded sx={{ fontSize: 16 }} />}
+            label={dict.startMinimized}
+            checked={settings.startMinimized}
+            onChange={(v) => patch("startMinimized", v)}
+          />
+        </GroupCard>
+
+        {/* Card 3: Appearance & Language */}
+        <GroupCard>
+          <SettingRow
+            icon={<ContrastRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.theme}
+          >
+            <Box
+              sx={{
+                display: "flex",
+                p: "3px",
+                borderRadius: "9px",
+                bgcolor: subtleTrackBg(theme),
+                gap: "2px",
+              }}
+            >
+              {(
+                [
+                  { value: "system", icon: <LaptopMacRounded sx={{ fontSize: 15 }} />, tip: dict.system },
+                  { value: "light", icon: <LightModeRounded sx={{ fontSize: 15 }} />, tip: dict.light },
+                  { value: "dark", icon: <DarkModeRounded sx={{ fontSize: 15 }} />, tip: dict.dark },
+                ] as const
+              ).map((opt) => {
+                const active = settings.theme === opt.value;
+                return (
+                  <Tooltip key={opt.value} title={opt.tip}>
+                    <IconButton
+                      aria-label={opt.tip}
+                      onClick={() => patch("theme", opt.value)}
+                      sx={{
+                        width: 30,
+                        height: 24,
+                        borderRadius: "6.5px",
+                        color: active ? "text.primary" : "text.secondary",
+                        bgcolor: active ? "background.paper" : "transparent",
+                        boxShadow: active
+                          ? isDark
+                            ? "0 1px 3px rgba(0,0,0,0.4)"
+                            : "0 1px 3px rgba(0,0,0,0.1)"
+                          : "none",
+                        "&:hover": {
+                          bgcolor: active ? "background.paper" : "action.hover",
+                        },
+                      }}
+                    >
+                      {opt.icon}
+                    </IconButton>
+                  </Tooltip>
+                );
+              })}
+            </Box>
+          </SettingRow>
+          <Divider />
+          <SettingRow
+            icon={<TranslateRounded sx={{ fontSize: 17 }} />}
+            tooltip={dict.language}
+          >
+            <PillGroup
+              value={settings.language}
               options={[
-                { value: "auto", label: dict.autoStartDownload },
-                { value: "ask", label: dict.askFirst },
+                { value: "auto", label: "Auto" },
+                { value: "zh", label: "中" },
+                { value: "en", label: "EN" },
               ]}
-            />
-          </Row>
-
-          <Row label={dict.launchAtLogin}>
-            <Toggle
-              checked={draft.autoStart}
-              onChange={(v) => patch("autoStart", v)}
-            />
-          </Row>
-
-          <Row label={dict.closeToTray}>
-            <Toggle
-              checked={draft.closeToTray}
-              onChange={(v) => patch("closeToTray", v)}
-            />
-          </Row>
-
-          <Row label={dict.startMinimized}>
-            <Toggle
-              checked={draft.startMinimized}
-              onChange={(v) => patch("startMinimized", v)}
-            />
-          </Row>
-
-          <Row label={dict.theme}>
-            <Select
-              value={draft.theme}
-              onChange={(v) => patch("theme", v as AppSettings["theme"])}
-              options={[
-                { value: "system", label: dict.system },
-                { value: "light", label: dict.light },
-                { value: "dark", label: dict.dark },
-              ]}
-            />
-          </Row>
-
-          <Row label={dict.language}>
-            <Select
-              value={draft.language}
               onChange={(v) => patch("language", v as AppSettings["language"])}
-              options={[
-                { value: "auto", label: dict.auto },
-                { value: "zh", label: "中文" },
-                { value: "en", label: "English" },
-              ]}
             />
-          </Row>
-        </div>
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-8 cursor-pointer rounded-lg border px-3.5 text-[12.5px] font-medium transition-colors hover:bg-[var(--surface-hover)]"
-            style={{
-              borderColor: "var(--border)",
-              color: "var(--text)",
-            }}
-          >
-            {dict.cancel}
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving}
-            className="h-8 cursor-pointer rounded-lg px-4 text-[12.5px] font-medium transition-opacity disabled:opacity-50"
-            style={{
-              background: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            {dict.save}
-          </button>
-        </div>
-      </div>
-    </div>
+          </SettingRow>
+        </GroupCard>
+      </Stack>
+    </Dialog>
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function GroupCard({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="flex h-10 items-center justify-between gap-4"
-      style={{ borderColor: "var(--border)" }}
+    <Box
+      sx={{
+        bgcolor: "background.paper",
+        borderRadius: "14px",
+        border: "1px solid",
+        borderColor: "divider",
+        overflow: "hidden",
+      }}
     >
-      <span className="text-[12.5px]" style={{ color: "var(--text)" }}>
-        {label}
-      </span>
       {children}
-    </div>
+    </Box>
   );
 }
 
-function Select({
-  value,
-  onChange,
-  options,
+function SettingRow({
+  icon,
+  tooltip,
+  onClick,
+  children,
 }: {
-  value: string;
-  onChange: (v: string) => void;
-  options: { value: string; label: string }[];
+  icon: React.ReactNode;
+  tooltip: string;
+  onClick?: () => void;
+  children: React.ReactNode;
 }) {
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="tabular h-7 cursor-pointer rounded-md border px-2 text-[12px] outline-none"
-      style={{
-        background: "var(--bg)",
-        borderColor: "var(--border)",
-        color: "var(--text)",
+    <Box
+      onClick={onClick}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        height: 44,
+        px: 1.75,
+        gap: 2,
+        cursor: onClick ? "pointer" : "default",
+        "&:hover": onClick ? { bgcolor: "action.hover" } : undefined,
       }}
     >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
+      <Tooltip title={tooltip} placement="left">
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            color: "text.secondary",
+          }}
+        >
+          {icon}
+        </Box>
+      </Tooltip>
+      {children}
+    </Box>
   );
 }
 
-function Toggle({
+function ToggleRow({
+  icon,
+  label,
   checked,
   onChange,
 }: {
+  icon: React.ReactNode;
+  label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className="relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors"
-      style={{
-        background: checked ? "var(--accent)" : "var(--border-strong)",
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        height: 44,
+        px: 1.75,
+        gap: 2,
       }}
     >
-      <span
-        className="block h-3.5 w-3.5 rounded-full transition-transform"
-        style={{
-          background: checked ? "var(--accent-fg)" : "var(--surface)",
-          transform: checked ? "translateX(19px)" : "translateX(3px)",
-        }}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+        <Box sx={{ display: "flex", color: "text.secondary" }}>{icon}</Box>
+        <Typography sx={{ fontSize: 13, color: "text.primary" }}>
+          {label}
+        </Typography>
+      </Box>
+      <AppleSwitch
+        checked={checked}
+        onChange={(_, v) => onChange(v)}
+        inputProps={{ "aria-label": label }}
       />
-    </button>
+    </Box>
+  );
+}
+
+function PillGroup<T extends string | number>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  const theme = useTheme();
+  const isDark = theme.palette.mode === "dark";
+
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        p: "3px",
+        borderRadius: "9px",
+        bgcolor: subtleTrackBg(theme),
+        gap: "2px",
+      }}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <Box
+            key={String(opt.value)}
+            component="button"
+            type="button"
+            onClick={() => onChange(opt.value)}
+            className="tabular"
+            sx={{
+              border: "none",
+              cursor: "pointer",
+              height: 24,
+              minWidth: 32,
+              px: 1,
+              borderRadius: "6.5px",
+              fontSize: 11.5,
+              fontWeight: active ? 600 : 500,
+              color: active ? "text.primary" : "text.secondary",
+              bgcolor: active ? "background.paper" : "transparent",
+              boxShadow: active
+                ? isDark
+                  ? "0 1px 3px rgba(0,0,0,0.4)"
+                  : "0 1px 3px rgba(0,0,0,0.1)"
+                : "none",
+              transition: "background-color 140ms ease, color 140ms ease",
+              "&:hover": {
+                bgcolor: active ? "background.paper" : "action.hover",
+              },
+            }}
+          >
+            {opt.label}
+          </Box>
+        );
+      })}
+    </Box>
   );
 }

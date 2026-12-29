@@ -1,4 +1,10 @@
-import { ArrowDown, Pause, Play, Trash2 } from "lucide-react";
+import ArrowDownwardRounded from "@mui/icons-material/ArrowDownwardRounded";
+import CleaningServicesRounded from "@mui/icons-material/CleaningServicesRounded";
+import PauseRounded from "@mui/icons-material/PauseRounded";
+import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
+import PublicRounded from "@mui/icons-material/PublicRounded";
+import SpeedRounded from "@mui/icons-material/SpeedRounded";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import type { Dict } from "../i18n";
 import { formatSpeed } from "../lib/format";
 
@@ -16,6 +22,12 @@ interface StatusBarProps {
   onCycleSpeedLimit: () => void;
 }
 
+function shortLimit(bps: number): string {
+  const mb = bps / (1024 * 1024);
+  if (mb >= 1) return `${Math.round(mb)}M`;
+  return `${Math.round(bps / 1024)}K`;
+}
+
 export function StatusBar({
   totalSpeed,
   activeCount,
@@ -29,105 +41,140 @@ export function StatusBar({
   onClearCompleted,
   onCycleSpeedLimit,
 }: StatusBarProps) {
-  const limitLabel =
-    speedLimitBps > 0 ? formatSpeed(speedLimitBps) : dict.unlimited;
-
   return (
-    <footer
-      className="chrome flex h-[30px] shrink-0 items-center justify-between border-t px-3.5 text-[11.5px]"
-      style={{
-        borderColor: "var(--border)",
-        background: "var(--surface)",
-        color: "var(--text-muted)",
+    <Box
+      component="footer"
+      className="chrome"
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        height: 34,
+        flexShrink: 0,
+        px: 2,
+        bgcolor: "background.default",
+        borderTop: "1px solid",
+        borderColor: "divider",
       }}
     >
-      <div className="flex items-center gap-2">
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
         {activeCount > 0 ? (
-          <span
-            className="tabular flex items-center gap-1 font-medium"
-            style={{ color: "var(--text)" }}
-          >
-            <ArrowDown size={11} strokeWidth={2.2} />
-            {formatSpeed(totalSpeed)}
-          </span>
+          <>
+            <ArrowDownwardRounded sx={{ fontSize: 13, color: "primary.main" }} />
+            <Typography
+              className="tabular"
+              sx={{ fontSize: 11.5, fontWeight: 500, color: "text.primary" }}
+            >
+              {formatSpeed(totalSpeed)}
+            </Typography>
+          </>
         ) : (
-          <span className="flex items-center gap-1.5">
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ background: "var(--text-faint)" }}
-            />
-            {dict.idle}
-          </span>
+          <Box
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: "text.secondary",
+              opacity: 0.35,
+            }}
+          />
         )}
-      </div>
+      </Box>
 
-      <div className="flex items-center gap-2">
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {activeCount > 0 && (
-          <button
-            type="button"
-            onClick={onPauseAll}
-            title={dict.pauseAll}
-            aria-label={dict.pauseAll}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Pause size={11} strokeWidth={2} />
-          </button>
+          <Tooltip title={dict.pauseAll}>
+            <IconButton
+              aria-label={dict.pauseAll}
+              onClick={onPauseAll}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
+            >
+              <PauseRounded sx={{ fontSize: 15 }} />
+            </IconButton>
+          </Tooltip>
         )}
 
         {pausedCount > 0 && (
-          <button
-            type="button"
-            onClick={onResumeAll}
-            title={dict.resumeAll}
-            aria-label={dict.resumeAll}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Play size={11} strokeWidth={2} />
-          </button>
+          <Tooltip title={dict.resumeAll}>
+            <IconButton
+              aria-label={dict.resumeAll}
+              onClick={onResumeAll}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
+            >
+              <PlayArrowRounded sx={{ fontSize: 15 }} />
+            </IconButton>
+          </Tooltip>
         )}
 
         {completedCount > 0 && (
-          <button
-            type="button"
-            onClick={onClearCompleted}
-            title={dict.clearCompleted}
-            aria-label={dict.clearCompleted}
-            className="flex h-5 w-5 cursor-pointer items-center justify-center rounded transition-colors hover:bg-[var(--surface-hover)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Trash2 size={11} strokeWidth={1.9} />
-          </button>
+          <Tooltip title={dict.clearCompleted}>
+            <IconButton
+              aria-label={dict.clearCompleted}
+              onClick={onClearCompleted}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
+            >
+              <CleaningServicesRounded sx={{ fontSize: 14 }} />
+            </IconButton>
+          </Tooltip>
         )}
 
-        <button
-          type="button"
-          onClick={onCycleSpeedLimit}
-          title={dict.speedLimit}
-          className="tabular cursor-pointer rounded px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--surface-hover)]"
-          style={{
-            color: speedLimitBps > 0 ? "var(--text)" : "var(--text-muted)",
-          }}
+        <Tooltip
+          title={
+            speedLimitBps > 0 ? formatSpeed(speedLimitBps) : dict.unlimited
+          }
         >
-          {limitLabel}
-        </button>
-
-        <span
-          className="flex items-center gap-1.5 pl-1"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{
-              background: browserConnected
-                ? "var(--success)"
-                : "var(--text-faint)",
+          <IconButton
+            aria-label={dict.speedLimit}
+            onClick={onCycleSpeedLimit}
+            sx={{
+              height: 26,
+              px: speedLimitBps > 0 ? 0.75 : 0,
+              minWidth: 26,
+              gap: 0.5,
+              borderRadius: "8px",
+              color: speedLimitBps > 0 ? "primary.main" : "text.secondary",
             }}
-          />
-          <span className="text-[11px]">{dict.browser}</span>
-        </span>
-      </div>
-    </footer>
+          >
+            <SpeedRounded sx={{ fontSize: 15 }} />
+            {speedLimitBps > 0 && (
+              <Typography
+                className="tabular"
+                sx={{ fontSize: 10.5, fontWeight: 600 }}
+              >
+                {shortLimit(speedLimitBps)}
+              </Typography>
+            )}
+          </IconButton>
+        </Tooltip>
+
+        <Tooltip title={dict.browser}>
+          <Box
+            sx={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 26,
+              height: 26,
+              color: browserConnected ? "text.primary" : "text.secondary",
+              opacity: browserConnected ? 0.9 : 0.55,
+            }}
+          >
+            <PublicRounded sx={{ fontSize: 15 }} />
+            <Box
+              sx={{
+                position: "absolute",
+                top: 4,
+                right: 3,
+                width: 5,
+                height: 5,
+                borderRadius: "50%",
+                bgcolor: browserConnected ? "success.main" : "text.secondary",
+              }}
+            />
+          </Box>
+        </Tooltip>
+      </Box>
+    </Box>
   );
 }

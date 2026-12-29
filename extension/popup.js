@@ -1,18 +1,9 @@
 const BRIDGE_BASE = "http://127.0.0.1:17890";
 const CLIENT_HEADER = { "X-Carbon-Client": "extension" };
 
-const isZh = (chrome.i18n.getUILanguage?.() || navigator.language || "")
-  .toLowerCase()
-  .startsWith("zh");
-
-const text = isZh
-  ? { idle: "空闲", offline: "未启动", paused: "已暂停", failed: "失败", open: "打开" }
-  : { idle: "Idle", offline: "Offline", paused: "Paused", failed: "Failed", open: "Open" };
-
 const listEl = document.getElementById("list");
 const toggleBtn = document.getElementById("toggle-btn");
 const openBtn = document.getElementById("open-btn");
-openBtn.title = text.open;
 
 function formatBytes(bytes) {
   if (bytes === null || bytes === undefined || bytes < 0) return "—";
@@ -48,68 +39,81 @@ async function fetchJson(path, options = {}, timeoutMs = 800) {
   }
 }
 
-function makeEmpty(label) {
+function makeEmpty(offline) {
   listEl.innerHTML = "";
   const div = document.createElement("div");
   div.className = "empty";
-  const dot = document.createElement("span");
-  dot.className = "dot";
-  div.appendChild(dot);
-  div.appendChild(document.createTextNode(label));
+  if (offline) {
+    div.innerHTML =
+      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5 5l14 14"/></svg>';
+  } else {
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    div.appendChild(dot);
+  }
   listEl.appendChild(div);
 }
 
 function makeControlIcon(isPaused) {
   return isPaused
-    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
-    : '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11-6.86a1 1 0 0 0 0-1.72l-11-6.86a1 1 0 0 0-1.5.86z"/></svg>'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.2" height="16" rx="1.4"/><rect x="13.8" y="4" width="4.2" height="16" rx="1.4"/></svg>';
 }
 
 function renderTasks(tasks) {
   if (!tasks || tasks.length === 0) {
-    makeEmpty(text.idle);
+    makeEmpty(false);
     return;
   }
 
   listEl.innerHTML = "";
   for (const task of tasks.slice(0, 6)) {
-    const row = document.createElement("div");
-    row.className = "row";
+    const card = document.createElement("div");
+    card.className = "card";
 
     const main = document.createElement("div");
-    main.className = "row-main";
+    main.className = "card-main";
 
     const top = document.createElement("div");
-    top.className = "row-top";
+    top.className = "card-top";
 
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = task.filename;
     name.title = task.filename;
+    top.appendChild(name);
 
-    const metric = document.createElement("span");
-    metric.className = "metric";
     if (task.status === "downloading") {
+      const metric = document.createElement("span");
+      metric.className = "metric active";
       metric.textContent = formatSpeed(task.speed);
-    } else if (task.status === "paused") {
-      metric.textContent = text.paused;
-    } else if (task.status === "error") {
-      metric.textContent = text.failed;
+      top.appendChild(metric);
     } else if (task.status === "completed") {
+      const metric = document.createElement("span");
+      metric.className = "metric";
       metric.textContent = formatBytes(task.totalSize ?? task.downloaded);
-    } else {
-      metric.textContent = "—";
+      top.appendChild(metric);
+    } else if (task.status === "error") {
+      const metric = document.createElement("span");
+      metric.className = "metric error";
+      metric.innerHTML =
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>';
+      top.appendChild(metric);
     }
 
-    top.appendChild(name);
-    top.appendChild(metric);
     main.appendChild(top);
 
     if (task.status !== "completed") {
       const track = document.createElement("div");
       track.className = "track";
       const fill = document.createElement("div");
-      fill.className = `fill${task.status === "paused" ? " paused" : ""}`;
+      const cls =
+        task.status === "paused"
+          ? " paused"
+          : task.status === "error"
+            ? " error"
+            : "";
+      fill.className = `fill${cls}`;
       const pct =
         task.totalSize && task.totalSize > 0
           ? Math.min(100, Math.round((task.downloaded / task.totalSize) * 100))
@@ -119,13 +123,17 @@ function renderTasks(tasks) {
       main.appendChild(track);
     }
 
-    row.appendChild(main);
+    card.appendChild(main);
 
-    if (task.status === "downloading" || task.status === "paused" || task.status === "queued") {
+    if (
+      task.status === "downloading" ||
+      task.status === "paused" ||
+      task.status === "queued"
+    ) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "icon-btn";
       const paused = task.status === "paused";
+      btn.className = `icon-btn${paused ? " primary" : ""}`;
       btn.innerHTML = makeControlIcon(paused);
       btn.addEventListener("click", async () => {
         const action = paused ? "resume" : "pause";
@@ -138,10 +146,10 @@ function renderTasks(tasks) {
           // ignore
         }
       });
-      row.appendChild(btn);
+      card.appendChild(btn);
     }
 
-    listEl.appendChild(row);
+    listEl.appendChild(card);
   }
 }
 
@@ -150,7 +158,7 @@ async function loadTasks() {
     const tasks = await fetchJson("/v1/tasks", { method: "GET" }, 800);
     renderTasks(tasks);
   } catch {
-    makeEmpty(text.offline);
+    makeEmpty(true);
   }
 }
 
