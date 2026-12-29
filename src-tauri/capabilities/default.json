@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default Carbon window permissions",
-  "windows": ["main"],
+  "windows": ["main", "capture-*"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

@@ -94,6 +94,10 @@ pub struct ProbeResult {
     pub mime: Option<String>,
 }
 
+fn default_progress_style() -> String {
+    "bar".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -107,6 +111,8 @@ pub struct AppSettings {
     pub confirm_browser_downloads: bool,
     pub theme: String,
     pub language: String,
+    #[serde(default = "default_progress_style")]
+    pub progress_style: String,
 }
 
 impl Default for AppSettings {
@@ -124,6 +130,7 @@ impl Default for AppSettings {
             confirm_browser_downloads: false,
             theme: "system".to_string(),
             language: "auto".to_string(),
+            progress_style: "bar".to_string(),
         }
     }
 }

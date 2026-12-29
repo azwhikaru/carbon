@@ -1,9 +1,10 @@
 use crate::bridge::BridgeState;
 use crate::engine::DownloadEngine;
-use crate::models::{AddTaskRequest, AppSettings, DownloadTask, ProbeResult};
+use crate::models::{AddTaskRequest, AppSettings, BridgeConfirmPayload, DownloadTask, ProbeResult};
+use crate::spawn_capture_window;
 use serde::Serialize;
 use std::collections::HashMap;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -22,6 +23,33 @@ pub struct RuntimeStatus {
 #[tauri::command]
 pub async fn list_tasks(state: State<'_, AppState>) -> Result<Vec<DownloadTask>, String> {
     Ok(state.engine.list_tasks().await)
+}
+
+#[tauri::command]
+pub async fn get_task(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<DownloadTask>, String> {
+    Ok(state.engine.get_task(&id).await)
+}
+
+#[tauri::command]
+pub async fn get_confirm_payload(
+    state: State<'_, AppState>,
+    confirm_id: String,
+) -> Result<Option<BridgeConfirmPayload>, String> {
+    Ok(state.bridge.get_confirm(&confirm_id))
+}
+
+#[tauri::command]
+pub fn discard_confirm_payload(state: State<'_, AppState>, confirm_id: String) {
+    state.bridge.remove_confirm(&confirm_id);
+}
+
+#[tauri::command]
+pub fn open_task_window(app: AppHandle, task_id: String) -> Result<(), String> {
+    spawn_capture_window(&app, "task", &task_id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -106,6 +134,7 @@ pub async fn update_settings(
         }
     }
 
+    let _ = app.emit("settings:updated", &saved);
     Ok(saved)
 }
 

@@ -7,12 +7,13 @@ pub mod storage;
 use crate::bridge::{spawn_bridge, BridgeState, DesktopBridgeHooks};
 use crate::commands::AppState;
 use crate::engine::{DownloadEngine, EventSink};
-use crate::models::{BridgeConfirmPayload, DownloadTask, ProgressTick};
+use crate::models::{DownloadTask, ProgressTick};
 use crate::storage::{default_data_dir, Storage};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 const TRAY_ID: &str = "carbon-tray";
@@ -55,9 +56,47 @@ impl DesktopBridgeHooks for TauriBridgeHooks {
         show_main_window(&self.app);
     }
 
-    fn request_confirm(&self, payload: BridgeConfirmPayload) {
-        let _ = self.app.emit("bridge:confirm", payload);
+    fn open_download_window(&self, task_id: String) {
+        spawn_capture_window(&self.app, "task", &task_id);
     }
+
+    fn open_confirm_window(&self, confirm_id: String) {
+        spawn_capture_window(&self.app, "confirm", &confirm_id);
+    }
+}
+
+pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
+    let short_id: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(12)
+        .collect();
+    let label = format!("capture-{short_id}");
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let (width, height) = if kind == "confirm" {
+        (460.0, 268.0)
+    } else {
+        (460.0, 236.0)
+    };
+
+    let url = format!("index.html?view=capture&{kind}={id}");
+    let app_clone = app.clone();
+    let _ = WebviewWindowBuilder::new(&app_clone, &label, WebviewUrl::App(PathBuf::from(url)))
+        .title("Carbon")
+        .inner_size(width, height)
+        .resizable(false)
+        .decorations(false)
+        .shadow(true)
+        .center()
+        .visible(false)
+        .build();
 }
 
 fn format_speed_short(bps: u64) -> String {
@@ -212,6 +251,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Standalone capture windows close normally without hiding the main window
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle().clone();
                 let close_to_tray = tauri::async_runtime::block_on(async {
@@ -234,6 +277,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_tasks,
+            commands::get_task,
+            commands::get_confirm_payload,
+            commands::discard_confirm_payload,
+            commands::open_task_window,
             commands::probe_url,
             commands::add_download,
             commands::pause_download,

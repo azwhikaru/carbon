@@ -10,15 +10,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
+use uuid::Uuid;
 
 pub const BRIDGE_ADDR: &str = "127.0.0.1:17890";
 const ALLOWED_HOSTS: &[&str] = &["127.0.0.1:17890", "localhost:17890"];
+const CONFIRM_TTL_MS: i64 = 10 * 60 * 1000;
 
 pub trait DesktopBridgeHooks: Send + Sync + 'static {
     fn show_window(&self);
-    fn request_confirm(&self, payload: BridgeConfirmPayload);
+    fn open_download_window(&self, task_id: String);
+    fn open_confirm_window(&self, confirm_id: String);
 }
 
 #[derive(Default)]
@@ -26,7 +29,13 @@ pub struct NoopBridgeHooks;
 
 impl DesktopBridgeHooks for NoopBridgeHooks {
     fn show_window(&self) {}
-    fn request_confirm(&self, _payload: BridgeConfirmPayload) {}
+    fn open_download_window(&self, _task_id: String) {}
+    fn open_confirm_window(&self, _confirm_id: String) {}
+}
+
+struct PendingConfirm {
+    payload: BridgeConfirmPayload,
+    created_at: i64,
 }
 
 #[derive(Clone)]
@@ -34,6 +43,7 @@ pub struct BridgeState {
     pub engine: DownloadEngine,
     pub hooks: Arc<dyn DesktopBridgeHooks>,
     pub last_seen_ms: Arc<AtomicI64>,
+    pending_confirms: Arc<Mutex<HashMap<String, PendingConfirm>>>,
 }
 
 impl BridgeState {
@@ -42,12 +52,38 @@ impl BridgeState {
             engine,
             hooks,
             last_seen_ms: Arc::new(AtomicI64::new(0)),
+            pending_confirms: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub fn is_browser_connected(&self) -> bool {
         let last = self.last_seen_ms.load(Ordering::Relaxed);
         last > 0 && now_millis().saturating_sub(last) < 60_000
+    }
+
+    pub fn insert_confirm(&self, payload: BridgeConfirmPayload) -> String {
+        let id = Uuid::new_v4().to_string();
+        let now = now_millis();
+        let mut map = self.pending_confirms.lock().unwrap();
+        map.retain(|_, v| now.saturating_sub(v.created_at) < CONFIRM_TTL_MS);
+        map.insert(
+            id.clone(),
+            PendingConfirm {
+                payload,
+                created_at: now,
+            },
+        );
+        id
+    }
+
+    pub fn get_confirm(&self, id: &str) -> Option<BridgeConfirmPayload> {
+        let map = self.pending_confirms.lock().unwrap();
+        map.get(id).map(|v| v.payload.clone())
+    }
+
+    pub fn remove_confirm(&self, id: &str) {
+        let mut map = self.pending_confirms.lock().unwrap();
+        map.remove(id);
     }
 }
 
@@ -65,7 +101,6 @@ async fn security_middleware(
 ) -> Response {
     let headers = req.headers();
 
-    // Validate Host header strictly against localhost bridge binding
     if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         let lower = host.trim().to_ascii_lowercase();
         let allowed = ALLOWED_HOSTS.iter().any(|h| *h == lower)
@@ -93,7 +128,6 @@ async fn security_middleware(
         return resp;
     }
 
-    // Require explicit extension header on mutating endpoints
     if req.method() == Method::POST {
         let client_tag = headers
             .get("x-carbon-client")
@@ -226,17 +260,17 @@ async fn handle_add_download(
 
     let settings = state.engine.get_settings().await;
     if settings.confirm_browser_downloads {
-        state.hooks.show_window();
-        state.hooks.request_confirm(BridgeConfirmPayload {
+        let confirm_id = state.insert_confirm(BridgeConfirmPayload {
             url: trimmed.to_string(),
             filename: payload.filename,
             headers,
             total_size: payload.file_size,
             mime: payload.mime,
         });
+        state.hooks.open_confirm_window(confirm_id.clone());
         return (
             StatusCode::ACCEPTED,
-            Json(serde_json::json!({ "ok": true, "confirmed": false })),
+            Json(serde_json::json!({ "ok": true, "confirmId": confirm_id })),
         )
             .into_response();
     }
@@ -252,11 +286,14 @@ async fn handle_add_download(
         })
         .await
     {
-        Ok(task) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "ok": true, "id": task.id })),
-        )
-            .into_response(),
+        Ok(task) => {
+            state.hooks.open_download_window(task.id.clone());
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "ok": true, "id": task.id })),
+            )
+                .into_response()
+        }
         Err(err) => (
             StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({ "ok": false, "error": err })),
@@ -304,10 +341,7 @@ pub fn spawn_bridge(state: BridgeState) {
         let addr: SocketAddr = BRIDGE_ADDR.parse().expect("valid bridge addr");
         let listener = match TcpListener::bind(addr).await {
             Ok(l) => l,
-            Err(_) => {
-                // Avoid crashing if another process temporarily occupies the port
-                return;
-            }
+            Err(_) => return,
         };
         let app = build_router(state);
         let _ = axum::serve(listener, app).await;
@@ -341,7 +375,6 @@ mod tests {
         let (base, state, handle) = spawn_test_bridge().await;
         let client = reqwest::Client::new();
 
-        // Reject standard web origin
         let r1 = client
             .get(format!("{base}/v1/ping"))
             .header("Origin", "https://evil.example.com")
@@ -350,7 +383,6 @@ mod tests {
             .unwrap();
         assert_eq!(r1.status(), StatusCode::FORBIDDEN);
 
-        // Reject POST without X-Carbon-Client: extension
         let r2 = client
             .post(format!("{base}/v1/window/show"))
             .send()
@@ -358,7 +390,6 @@ mod tests {
             .unwrap();
         assert_eq!(r2.status(), StatusCode::FORBIDDEN);
 
-        // Allow chrome-extension origin with client header
         let r3 = client
             .post(format!("{base}/v1/window/show"))
             .header("Origin", "chrome-extension://abcdefghijklmnop")
