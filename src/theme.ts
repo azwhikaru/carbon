@@ -134,8 +134,14 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
       MuiBackdrop: {
         styleOverrides: {
           root: {
-            backgroundColor: isDark ? "rgba(0,0,0,0.48)" : "rgba(0,0,0,0.16)",
-            backdropFilter: "blur(4px)",
+            "&:not(.MuiBackdrop-invisible)": {
+              backgroundColor: isDark ? "rgba(0,0,0,0.48)" : "rgba(0,0,0,0.16)",
+              backdropFilter: "blur(4px)",
+            },
+            "&.MuiBackdrop-invisible": {
+              backgroundColor: "transparent",
+              backdropFilter: "none",
+            },
           },
         },
       },

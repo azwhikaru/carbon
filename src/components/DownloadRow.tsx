@@ -1,3 +1,5 @@
+import BarChartRounded from "@mui/icons-material/BarChartRounded";
+import CheckRounded from "@mui/icons-material/CheckRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
 import PauseRounded from "@mui/icons-material/PauseRounded";
@@ -20,14 +22,17 @@ interface DownloadRowProps {
   task: DownloadTask;
   progressStyle: ProgressStyle;
   selected: boolean;
+  selectionActive: boolean;
   dict: Dict;
-  onSelect: () => void;
+  onRowClick: (e: React.MouseEvent) => void;
+  onToggleCheck: () => void;
   onDoubleClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onPause: () => void;
   onResume: () => void;
   onRetry: () => void;
   onReveal: () => void;
+  onPopOut: () => void;
   onRemove: () => void;
 }
 
@@ -35,14 +40,17 @@ export function DownloadRow({
   task,
   progressStyle,
   selected,
+  selectionActive,
   dict,
-  onSelect,
+  onRowClick,
+  onToggleCheck,
   onDoubleClick,
   onContextMenu,
   onPause,
   onResume,
   onRetry,
   onReveal,
+  onPopOut,
   onRemove,
 }: DownloadRowProps) {
   const theme = useTheme();
@@ -66,7 +74,7 @@ export function DownloadRow({
     <Box
       role="option"
       aria-selected={selected}
-      onClick={onSelect}
+      onClick={onRowClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       sx={{
@@ -74,8 +82,9 @@ export function DownloadRow({
         display: "flex",
         alignItems: "center",
         height: 62,
-        gap: 1.5,
-        px: 2.5,
+        gap: 1.25,
+        pl: 1.25,
+        pr: 2,
         cursor: "default",
         bgcolor: selected ? "action.selected" : "transparent",
         transition: "background-color 110ms ease",
@@ -85,7 +94,7 @@ export function DownloadRow({
         "&::after": {
           content: '""',
           position: "absolute",
-          left: 68,
+          left: 82,
           right: 20,
           bottom: 0,
           height: "1px",
@@ -95,11 +104,58 @@ export function DownloadRow({
           opacity: alwaysShowActions ? 1 : 0,
           transition: "opacity 110ms ease",
         },
+        "& .row-check": {
+          opacity: selectionActive || selected ? 1 : 0,
+          transition: "opacity 110ms ease",
+        },
         "&:hover .row-actions, &:focus-within .row-actions": {
+          opacity: 1,
+        },
+        "&:hover .row-check": {
           opacity: 1,
         },
       }}
     >
+      {/* Compact fixed-width selection checkbox slot (zero layout shift) */}
+      <Box
+        className="row-check"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleCheck();
+        }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: 20,
+          height: 20,
+          flexShrink: 0,
+          cursor: "pointer",
+        }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: 15,
+            height: 15,
+            borderRadius: "4px",
+            border: "1.5px solid",
+            borderColor: selected
+              ? "primary.main"
+              : isDark
+                ? "rgba(255,255,255,0.28)"
+                : "rgba(0,0,0,0.24)",
+            bgcolor: selected ? "primary.main" : "transparent",
+            color: "#FFFFFF",
+            transition: "background-color 100ms ease, border-color 100ms ease",
+          }}
+        >
+          {selected && <CheckRounded sx={{ fontSize: 11.5 }} />}
+        </Box>
+      </Box>
+
       <CategoryBadge
         filename={task.filename}
         mime={task.mime}
@@ -113,7 +169,7 @@ export function DownloadRow({
           flexDirection: "column",
           flex: 1,
           minWidth: 0,
-          gap: 0.7,
+          gap: 0.65,
         }}
       >
         <Box
@@ -137,57 +193,61 @@ export function DownloadRow({
             {task.filename}
           </Typography>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexShrink: 0 }}>
-            {isDownloading && (
-              <>
-                <Typography
-                  className="tabular"
-                  sx={{ fontSize: 11.5, fontWeight: 500, color: "primary.main" }}
-                >
-                  {formatSpeed(task.speed)}
-                </Typography>
-                {etaStr && (
+          {!isCompleted && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1.25,
+                flexShrink: 0,
+              }}
+            >
+              {isDownloading && (
+                <>
                   <Typography
                     className="tabular"
-                    sx={{ fontSize: 11, color: "text.secondary" }}
+                    sx={{
+                      fontSize: 11.5,
+                      fontWeight: 500,
+                      color: "primary.main",
+                    }}
                   >
-                    {etaStr}
+                    {formatSpeed(task.speed)}
                   </Typography>
-                )}
-              </>
-            )}
+                  {etaStr && (
+                    <Typography
+                      className="tabular"
+                      sx={{ fontSize: 11, color: "text.secondary" }}
+                    >
+                      {etaStr}
+                    </Typography>
+                  )}
+                </>
+              )}
 
-            {isQueued && (
-              <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
-                {dict.queued}
-              </Typography>
-            )}
-
-            {isPaused && (
-              <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
-                {dict.paused}
-              </Typography>
-            )}
-
-            {isError && (
-              <Tooltip title={task.error || ""}>
-                <Typography
-                  sx={{ fontSize: 11.5, fontWeight: 500, color: "error.main" }}
-                >
-                  {dict.failed}
+              {isQueued && (
+                <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
+                  {dict.queued}
                 </Typography>
-              </Tooltip>
-            )}
+              )}
 
-            {isCompleted && (
-              <Typography
-                className="tabular"
-                sx={{ fontSize: 11.5, color: "text.secondary" }}
-              >
-                {formatBytes(task.totalSize ?? task.downloaded)}
-              </Typography>
-            )}
-          </Box>
+              {isPaused && (
+                <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
+                  {dict.paused}
+                </Typography>
+              )}
+
+              {isError && (
+                <Tooltip title={task.error || ""}>
+                  <Typography
+                    sx={{ fontSize: 11.5, fontWeight: 500, color: "error.main" }}
+                  >
+                    {dict.failed}
+                  </Typography>
+                </Tooltip>
+              )}
+            </Box>
+          )}
         </Box>
 
         {isCompleted ? (
@@ -249,92 +309,130 @@ export function DownloadRow({
         )}
       </Box>
 
+      {/* Right-aligned vertically centered size (for completed) + action buttons */}
       <Box
-        className="row-actions"
-        sx={{ display: "flex", alignItems: "center", gap: 0.25, flexShrink: 0 }}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          flexShrink: 0,
+        }}
       >
-        {(isDownloading || isQueued) && (
-          <Tooltip title={dict.pause}>
-            <IconButton
-              aria-label={dict.pause}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPause();
-              }}
-              sx={{ width: 26, height: 26, color: "text.secondary" }}
-            >
-              <PauseRounded sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
-        )}
-
-        {isPaused && (
-          <Tooltip title={dict.resume}>
-            <IconButton
-              aria-label={dict.resume}
-              onClick={(e) => {
-                e.stopPropagation();
-                onResume();
-              }}
-              sx={{ width: 26, height: 26, color: "primary.main" }}
-            >
-              <PlayArrowRounded sx={{ fontSize: 17 }} />
-            </IconButton>
-          </Tooltip>
-        )}
-
-        {isError && (
-          <Tooltip title={dict.retry}>
-            <IconButton
-              aria-label={dict.retry}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRetry();
-              }}
-              sx={{ width: 26, height: 26, color: "error.main" }}
-            >
-              <RefreshRounded sx={{ fontSize: 16 }} />
-            </IconButton>
-          </Tooltip>
-        )}
-
         {isCompleted && (
-          <Tooltip title={dict.showInFolder}>
-            <IconButton
-              aria-label={dict.showInFolder}
-              onClick={(e) => {
-                e.stopPropagation();
-                onReveal();
-              }}
-              sx={{ width: 26, height: 26, color: "text.secondary" }}
-            >
-              <FolderOpenRounded sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
-        )}
-
-        <Tooltip title={dict.remove}>
-          <IconButton
-            aria-label={dict.remove}
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove();
-            }}
+          <Typography
+            className="tabular"
             sx={{
-              width: 26,
-              height: 26,
+              fontSize: 11.5,
               color: "text.secondary",
-              "&:hover": {
-                color: "error.main",
-                bgcolor: isDark
-                  ? "rgba(255,69,58,0.14)"
-                  : "rgba(239,68,68,0.08)",
-              },
+              textAlign: "right",
+              minWidth: 52,
             }}
           >
-            <CloseRounded sx={{ fontSize: 15 }} />
-          </IconButton>
-        </Tooltip>
+            {formatBytes(task.totalSize ?? task.downloaded)}
+          </Typography>
+        )}
+
+        <Box
+          className="row-actions"
+          sx={{ display: "flex", alignItems: "center", gap: 0.25 }}
+        >
+          {(isDownloading || isQueued) && (
+            <Tooltip title={dict.pause}>
+              <IconButton
+                aria-label={dict.pause}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPause();
+                }}
+                sx={{ width: 26, height: 26, color: "text.secondary" }}
+              >
+                <PauseRounded sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {isPaused && (
+            <Tooltip title={dict.resume}>
+              <IconButton
+                aria-label={dict.resume}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onResume();
+                }}
+                sx={{ width: 26, height: 26, color: "primary.main" }}
+              >
+                <PlayArrowRounded sx={{ fontSize: 17 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {isError && (
+            <Tooltip title={dict.retry}>
+              <IconButton
+                aria-label={dict.retry}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRetry();
+                }}
+                sx={{ width: 26, height: 26, color: "error.main" }}
+              >
+                <RefreshRounded sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {isCompleted && (
+            <>
+              <Tooltip title={dict.details}>
+                <IconButton
+                  aria-label={dict.details}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPopOut();
+                  }}
+                  sx={{ width: 26, height: 26, color: "text.secondary" }}
+                >
+                  <BarChartRounded sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={dict.showInFolder}>
+                <IconButton
+                  aria-label={dict.showInFolder}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReveal();
+                  }}
+                  sx={{ width: 26, height: 26, color: "text.secondary" }}
+                >
+                  <FolderOpenRounded sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+            </>
+          )}
+
+          <Tooltip title={dict.remove}>
+            <IconButton
+              aria-label={dict.remove}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove();
+              }}
+              sx={{
+                width: 26,
+                height: 26,
+                color: "text.secondary",
+                "&:hover": {
+                  color: "error.main",
+                  bgcolor: isDark
+                    ? "rgba(255,69,58,0.14)"
+                    : "rgba(239,68,68,0.08)",
+                },
+              }}
+            >
+              <CloseRounded sx={{ fontSize: 15 }} />
+            </IconButton>
+          </Tooltip>
+        </Box>
       </Box>
     </Box>
   );

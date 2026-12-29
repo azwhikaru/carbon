@@ -36,6 +36,19 @@ export function formatEta(seconds: number | null | undefined): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${pad(m)}:${pad(rem)}`;
 }
 
+export function formatDuration(ms: number | null | undefined): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return "—";
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (h > 0) return `${h}h ${pad(m)}m`;
+  return `${pad(m)}:${pad(s)}`;
+}
+
 export function formatShortTime(ts: number | null | undefined): string {
   if (!ts) return "";
   const d = new Date(ts);

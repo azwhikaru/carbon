@@ -80,6 +80,16 @@ const zh = {
   matched: "一致",
   mismatch: "不一致",
   fileMissing: "文件不存在",
+  netSpeed: "网络",
+  diskSpeed: "硬盘",
+  peak: "峰值",
+  average: "平均",
+  elapsed: "耗时",
+  details: "统计",
+  selectAll: "全选",
+  clearAll: "一键清除",
+  selectedCount: "已选",
+  clearSelection: "取消选择",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -162,6 +172,16 @@ const en: Record<keyof typeof zh, string> = {
   matched: "Matched",
   mismatch: "Mismatch",
   fileMissing: "File not found",
+  netSpeed: "Net",
+  diskSpeed: "Disk",
+  peak: "Peak",
+  average: "Avg",
+  elapsed: "Time",
+  details: "Stats",
+  selectAll: "Select All",
+  clearAll: "Clear All",
+  selectedCount: "Selected",
+  clearSelection: "Deselect",
 };
 
 export type Dict = Record<keyof typeof zh, string>;

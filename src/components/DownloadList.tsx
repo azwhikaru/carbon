@@ -1,4 +1,5 @@
 import AddRounded from "@mui/icons-material/AddRounded";
+import BarChartRounded from "@mui/icons-material/BarChartRounded";
 import ContentCopyRounded from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
@@ -25,9 +26,12 @@ import { DownloadRow } from "./DownloadRow";
 interface DownloadListProps {
   tasks: DownloadTask[];
   progressStyle: ProgressStyle;
-  selectedId: string | null;
+  selectedIds: Set<string>;
   dict: Dict;
-  onSelect: (id: string | null) => void;
+  onRowClick: (taskId: string, e: React.MouseEvent) => void;
+  onToggleCheck: (taskId: string) => void;
+  onClearSelection: () => void;
+  onSelectSingle: (taskId: string) => void;
   onOpenNew: () => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
@@ -36,20 +40,28 @@ interface DownloadListProps {
   onReveal: (id: string) => void;
   onPopOut: (id: string) => void;
   onDelete: (id: string, deleteFile: boolean) => void;
+  onBatchPause: (ids: string[]) => void;
+  onBatchResume: (ids: string[]) => void;
+  onBatchDelete: (ids: string[], deleteFile: boolean) => void;
 }
 
-interface MenuState {
+interface MenuAnchor {
   task: DownloadTask;
   mouseX: number;
   mouseY: number;
+  isBatch: boolean;
+  batchIds: string[];
 }
 
 export function DownloadList({
   tasks,
   progressStyle,
-  selectedId,
+  selectedIds,
   dict,
-  onSelect,
+  onRowClick,
+  onToggleCheck,
+  onClearSelection,
+  onSelectSingle,
   onOpenNew,
   onPause,
   onResume,
@@ -58,21 +70,33 @@ export function DownloadList({
   onReveal,
   onPopOut,
   onDelete,
+  onBatchPause,
+  onBatchResume,
+  onBatchDelete,
 }: DownloadListProps) {
-  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
+
+  const selectionActive = selectedIds.size > 0;
 
   const handleContextMenu = (task: DownloadTask, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    onSelect(task.id);
-    setMenu({
+    const isPartOfMulti = selectedIds.has(task.id) && selectedIds.size > 1;
+    if (!isPartOfMulti) {
+      onSelectSingle(task.id);
+    }
+    setMenuAnchor({
       task,
       mouseX: e.clientX + 2,
       mouseY: e.clientY - 4,
+      isBatch: isPartOfMulti,
+      batchIds: isPartOfMulti ? Array.from(selectedIds) : [task.id],
     });
+    setMenuOpen(true);
   };
 
-  const closeMenu = () => setMenu(null);
+  const closeMenu = () => setMenuOpen(false);
 
   if (tasks.length === 0) {
     return (
@@ -111,11 +135,18 @@ export function DownloadList({
     );
   }
 
+  const batchCount = menuAnchor?.batchIds.length ?? 0;
+  const batchHasCompleted =
+    menuAnchor?.isBatch &&
+    tasks.some(
+      (t) => menuAnchor.batchIds.includes(t.id) && t.status === "completed"
+    );
+
   return (
     <Box
       role="listbox"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onSelect(null);
+        if (e.target === e.currentTarget) onClearSelection();
       }}
       sx={{
         flex: 1,
@@ -127,9 +158,11 @@ export function DownloadList({
           key={task.id}
           task={task}
           progressStyle={progressStyle}
-          selected={selectedId === task.id}
+          selected={selectedIds.has(task.id)}
+          selectionActive={selectionActive}
           dict={dict}
-          onSelect={() => onSelect(task.id)}
+          onRowClick={(e) => onRowClick(task.id, e)}
+          onToggleCheck={() => onToggleCheck(task.id)}
           onDoubleClick={() => {
             if (task.status === "completed") onOpen(task.id);
             else onPopOut(task.id);
@@ -139,172 +172,280 @@ export function DownloadList({
           onResume={() => onResume(task.id)}
           onRetry={() => onRetry(task.id)}
           onReveal={() => onReveal(task.id)}
+          onPopOut={() => onPopOut(task.id)}
           onRemove={() => onDelete(task.id, false)}
         />
       ))}
 
       <Menu
-        open={menu !== null}
+        open={menuOpen && menuAnchor !== null}
         onClose={closeMenu}
         anchorReference="anchorPosition"
         anchorPosition={
-          menu ? { top: menu.mouseY, left: menu.mouseX } : undefined
+          menuAnchor
+            ? { top: menuAnchor.mouseY, left: menuAnchor.mouseX }
+            : undefined
         }
+        transitionDuration={{ enter: 95, exit: 70 }}
+        slotProps={{
+          backdrop: { invisible: true },
+          transition: {
+            onExited: () => setMenuAnchor(null),
+          },
+        }}
       >
-        {menu?.task.status === "completed" && (
-          <MenuItem
-            onClick={() => {
-              onOpen(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <OpenInNewRounded sx={{ fontSize: 15 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.open}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        {menu?.task.status === "completed" && (
-          <MenuItem
-            onClick={() => {
-              onReveal(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <FolderOpenRounded sx={{ fontSize: 15 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.showInFolder}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        {(menu?.task.status === "downloading" ||
-          menu?.task.status === "queued") && (
-          <MenuItem
-            onClick={() => {
-              onPause(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <PauseRounded sx={{ fontSize: 16 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.pause}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        {menu?.task.status === "paused" && (
-          <MenuItem
-            onClick={() => {
-              onResume(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <PlayArrowRounded sx={{ fontSize: 16 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.resume}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        {menu?.task.status === "error" && (
-          <MenuItem
-            onClick={() => {
-              onRetry(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <RefreshRounded sx={{ fontSize: 15 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.retry}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        {menu && menu.task.status !== "completed" && (
-          <MenuItem
-            onClick={() => {
-              onPopOut(menu.task.id);
-              closeMenu();
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <OpenInNewRounded sx={{ fontSize: 14 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.popOut}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
-
-        <MenuItem
-          onClick={() => {
-            if (menu) void navigator.clipboard.writeText(menu.task.url);
-            closeMenu();
-          }}
-        >
-          <ListItemIcon sx={{ minWidth: "24px !important" }}>
-            <ContentCopyRounded sx={{ fontSize: 14 }} />
-          </ListItemIcon>
-          <ListItemText
-            primary={dict.copyLink}
-            slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-          />
-        </MenuItem>
-
-        <Divider sx={{ my: "4px !important" }} />
-
-        <MenuItem
-          onClick={() => {
-            if (menu) onDelete(menu.task.id, false);
-            closeMenu();
-          }}
-        >
-          <ListItemIcon sx={{ minWidth: "24px !important" }}>
-            <DeleteOutlineRounded sx={{ fontSize: 15 }} />
-          </ListItemIcon>
-          <ListItemText
-            primary={dict.remove}
-            slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-          />
-        </MenuItem>
-
-        {menu?.task.status === "completed" && (
-          <MenuItem
-            onClick={() => {
-              onDelete(menu.task.id, true);
-              closeMenu();
-            }}
-            sx={{ color: "error.main" }}
-          >
-            <ListItemIcon
-              sx={{ minWidth: "24px !important", color: "error.main" }}
-            >
-              <DeleteOutlineRounded sx={{ fontSize: 15 }} />
-            </ListItemIcon>
-            <ListItemText
-              primary={dict.deleteFile}
-              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
-            />
-          </MenuItem>
-        )}
+        {menuAnchor?.isBatch
+          ? [
+              <MenuItem
+                key="bpause"
+                onClick={() => {
+                  onBatchPause(menuAnchor.batchIds);
+                  closeMenu();
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                  <PauseRounded sx={{ fontSize: 16 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary={`${dict.pause} (${batchCount})`}
+                  slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                />
+              </MenuItem>,
+              <MenuItem
+                key="bresume"
+                onClick={() => {
+                  onBatchResume(menuAnchor.batchIds);
+                  closeMenu();
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                  <PlayArrowRounded sx={{ fontSize: 16 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary={`${dict.resume} (${batchCount})`}
+                  slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                />
+              </MenuItem>,
+              <Divider key="bdiv" sx={{ my: "4px !important" }} />,
+              <MenuItem
+                key="bdel"
+                onClick={() => {
+                  onBatchDelete(menuAnchor.batchIds, false);
+                  closeMenu();
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                  <DeleteOutlineRounded sx={{ fontSize: 15 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary={`${dict.remove} (${batchCount})`}
+                  slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                />
+              </MenuItem>,
+              ...(batchHasCompleted
+                ? [
+                    <MenuItem
+                      key="bdel-file"
+                      onClick={() => {
+                        onBatchDelete(menuAnchor.batchIds, true);
+                        closeMenu();
+                      }}
+                      sx={{ color: "error.main" }}
+                    >
+                      <ListItemIcon
+                        sx={{
+                          minWidth: "24px !important",
+                          color: "error.main",
+                        }}
+                      >
+                        <DeleteOutlineRounded sx={{ fontSize: 15 }} />
+                      </ListItemIcon>
+                      <ListItemText
+                        primary={`${dict.deleteFile} (${batchCount})`}
+                        slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                      />
+                    </MenuItem>,
+                  ]
+                : []),
+            ]
+          : menuAnchor
+            ? [
+                menuAnchor.task.status === "completed" && (
+                  <MenuItem
+                    key="open"
+                    onClick={() => {
+                      onOpen(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <OpenInNewRounded sx={{ fontSize: 15 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.open}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                menuAnchor.task.status === "completed" && (
+                  <MenuItem
+                    key="reveal"
+                    onClick={() => {
+                      onReveal(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <FolderOpenRounded sx={{ fontSize: 15 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.showInFolder}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                menuAnchor.task.status === "completed" && (
+                  <MenuItem
+                    key="stats"
+                    onClick={() => {
+                      onPopOut(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <BarChartRounded sx={{ fontSize: 15 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.details}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                (menuAnchor.task.status === "downloading" ||
+                  menuAnchor.task.status === "queued") && (
+                  <MenuItem
+                    key="pause"
+                    onClick={() => {
+                      onPause(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <PauseRounded sx={{ fontSize: 16 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.pause}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                menuAnchor.task.status === "paused" && (
+                  <MenuItem
+                    key="resume"
+                    onClick={() => {
+                      onResume(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <PlayArrowRounded sx={{ fontSize: 16 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.resume}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                menuAnchor.task.status === "error" && (
+                  <MenuItem
+                    key="retry"
+                    onClick={() => {
+                      onRetry(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <RefreshRounded sx={{ fontSize: 15 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.retry}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                menuAnchor.task.status !== "completed" && (
+                  <MenuItem
+                    key="popout"
+                    onClick={() => {
+                      onPopOut(menuAnchor.task.id);
+                      closeMenu();
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                      <OpenInNewRounded sx={{ fontSize: 14 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.popOut}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+                <MenuItem
+                  key="copy"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(menuAnchor.task.url);
+                    closeMenu();
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                    <ContentCopyRounded sx={{ fontSize: 14 }} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={dict.copyLink}
+                    slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                  />
+                </MenuItem>,
+                <Divider key="div" sx={{ my: "4px !important" }} />,
+                <MenuItem
+                  key="remove"
+                  onClick={() => {
+                    onDelete(menuAnchor.task.id, false);
+                    closeMenu();
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: "24px !important" }}>
+                    <DeleteOutlineRounded sx={{ fontSize: 15 }} />
+                  </ListItemIcon>
+                  <ListItemText
+                    primary={dict.remove}
+                    slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                  />
+                </MenuItem>,
+                menuAnchor.task.status === "completed" && (
+                  <MenuItem
+                    key="delfile"
+                    onClick={() => {
+                      onDelete(menuAnchor.task.id, true);
+                      closeMenu();
+                    }}
+                    sx={{ color: "error.main" }}
+                  >
+                    <ListItemIcon
+                      sx={{
+                        minWidth: "24px !important",
+                        color: "error.main",
+                      }}
+                    >
+                      <DeleteOutlineRounded sx={{ fontSize: 15 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={dict.deleteFile}
+                      slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+                    />
+                  </MenuItem>
+                ),
+              ].filter(Boolean)
+            : null}
       </Menu>
     </Box>
   );

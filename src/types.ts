@@ -21,6 +21,20 @@ export interface SegmentState {
   downloaded: number;
 }
 
+export interface SpeedSample {
+  netBps: number;
+  diskBps: number;
+}
+
+export interface TaskStats {
+  peakNetBps: number;
+  avgNetBps: number;
+  peakDiskBps: number;
+  avgDiskBps: number;
+  durationMs: number;
+  samples: SpeedSample[];
+}
+
 export interface DownloadTask {
   id: string;
   url: string;
@@ -32,6 +46,7 @@ export interface DownloadTask {
   totalSize: number | null;
   downloaded: number;
   speed: number;
+  diskSpeed: number;
   eta: number | null;
   status: TaskStatus;
   supportsRange: boolean;
@@ -42,7 +57,9 @@ export interface DownloadTask {
   segments: SegmentState[];
   error: string | null;
   createdAt: number;
+  startedAt: number | null;
   completedAt: number | null;
+  stats: TaskStats;
 }
 
 export interface AddTaskRequest {
@@ -88,8 +105,10 @@ export interface ProgressTick {
   downloaded: number;
   totalSize: number | null;
   speed: number;
+  diskSpeed: number;
   eta: number | null;
   segments: SegmentState[];
+  sample?: SpeedSample | null;
 }
 
 export interface RuntimeStatus {

@@ -16,12 +16,18 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { api, onProgress, onTaskUpdated } from "../lib/api";
-import { formatBytes, formatEta, formatSpeed } from "../lib/format";
+import {
+  formatBytes,
+  formatDuration,
+  formatEta,
+  formatSpeed,
+} from "../lib/format";
 import { AppleSwitch, subtleTrackBg } from "../theme";
 import type { AppSettings, DownloadTask } from "../types";
 import { CarbonLogo } from "./CarbonLogo";
 import { CategoryBadge } from "./CategoryIcon";
 import { ProgressVisual } from "./ProgressVisual";
+import { SpeedChart } from "./SpeedChart";
 
 interface CaptureWindowProps {
   initialTaskId?: string;
@@ -29,6 +35,8 @@ interface CaptureWindowProps {
   settings: AppSettings;
   dict: Dict;
 }
+
+const MAX_CHART_SAMPLES = 60;
 
 export function CaptureWindow({
   initialTaskId,
@@ -53,7 +61,7 @@ export function CaptureWindow({
   const [hashValue, setHashValue] = useState<string | null>(null);
   const [expectedHash, setExpectedHash] = useState("");
   const [hashCopied, setHashCopied] = useState(false);
-  const shownRef = useRef(false);
+  const focusedRef = useRef(false);
   const hydratedRef = useRef(false);
 
   const handleToggleVerify = async () => {
@@ -88,18 +96,15 @@ export function CaptureWindow({
       ? normalizedExpected === hashValue
       : null;
 
-  const ensureShown = () => {
-    if (shownRef.current) return;
-    shownRef.current = true;
-    void getCurrentWindow().show();
-    void getCurrentWindow().setFocus();
-  };
+  useEffect(() => {
+    if (!focusedRef.current) {
+      focusedRef.current = true;
+      void getCurrentWindow().setFocus().catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
-    if (!activeTaskId) {
-      ensureShown();
-      return;
-    }
+    if (!activeTaskId) return;
     let cancelled = false;
     api
       .getTask(activeTaskId)
@@ -113,11 +118,8 @@ export function CaptureWindow({
             setSaveDir(t.saveDir || settings.downloadDir);
           }
         }
-        ensureShown();
       })
-      .catch(() => {
-        if (!cancelled) ensureShown();
-      });
+      .catch(() => {});
 
     const unlisteners: (() => void)[] = [];
     const attach = <T extends () => void>(p: Promise<T>) => {
@@ -131,18 +133,35 @@ export function CaptureWindow({
       onProgress((ticks) => {
         const hit = ticks.find((x) => x.id === activeTaskId);
         if (!hit) return;
-        setTask((prev) =>
-          prev
-            ? {
-                ...prev,
-                downloaded: hit.downloaded,
-                totalSize: hit.totalSize,
-                speed: hit.speed,
-                eta: hit.eta,
-                segments: hit.segments,
-              }
-            : prev
-        );
+        setTask((prev) => {
+          if (!prev) return prev;
+          const prevStats = prev.stats ?? {
+            peakNetBps: 0,
+            avgNetBps: 0,
+            peakDiskBps: 0,
+            avgDiskBps: 0,
+            durationMs: 0,
+            samples: [],
+          };
+          const samples = hit.sample
+            ? [...prevStats.samples, hit.sample].slice(-MAX_CHART_SAMPLES)
+            : prevStats.samples;
+          return {
+            ...prev,
+            downloaded: hit.downloaded,
+            totalSize: hit.totalSize,
+            speed: hit.speed,
+            diskSpeed: hit.diskSpeed,
+            eta: hit.eta,
+            segments: hit.segments,
+            stats: {
+              ...prevStats,
+              peakNetBps: Math.max(prevStats.peakNetBps, hit.speed),
+              peakDiskBps: Math.max(prevStats.peakDiskBps, hit.diskSpeed),
+              samples,
+            },
+          };
+        });
       })
     );
 
@@ -177,7 +196,7 @@ export function CaptureWindow({
 
   const handleCancelActive = async () => {
     if (task && (task.status === "downloading" || task.status === "queued")) {
-      await api.pauseDownload(task.id);
+      await api.pauseDownload(task.id).catch(() => {});
     }
     await getCurrentWindow().close();
   };
@@ -221,6 +240,15 @@ export function CaptureWindow({
         : 0;
   const etaStr = isDownloading ? formatEta(task?.eta) : "";
 
+  const stats = task?.stats ?? {
+    peakNetBps: 0,
+    avgNetBps: 0,
+    peakDiskBps: 0,
+    avgDiskBps: 0,
+    durationMs: 0,
+    samples: [],
+  };
+
   const headerTag = inConfirmMode
     ? dict.newDownload
     : isDownloading
@@ -230,7 +258,7 @@ export function CaptureWindow({
         : isPaused
           ? dict.paused
           : isCompleted
-            ? dict.completed
+            ? dict.details
             : isError
               ? dict.failed
               : "Carbon";
@@ -432,7 +460,7 @@ export function CaptureWindow({
           </Box>
         </Box>
       ) : task ? (
-        /* Live Download Details Mode */
+        /* Live Download Telemetry OR Post-Download Statistics Mode */
         <Box
           className="anim-fade-slide"
           sx={{
@@ -441,7 +469,8 @@ export function CaptureWindow({
             flex: 1,
             justifyContent: "space-between",
             px: 2.25,
-            py: 2,
+            py: 1.75,
+            gap: 1.5,
           }}
         >
           {/* Hero file row */}
@@ -452,8 +481,8 @@ export function CaptureWindow({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 42,
-                  height: 42,
+                  width: 40,
+                  height: 40,
                   flexShrink: 0,
                   borderRadius: "10px",
                   bgcolor: isDark
@@ -462,7 +491,7 @@ export function CaptureWindow({
                   color: "success.main",
                 }}
               >
-                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
                   <path
                     className="anim-check-path"
                     d="M5 12.5L9.8 17.2L19 7.5"
@@ -477,7 +506,7 @@ export function CaptureWindow({
               <CategoryBadge
                 filename={task.filename}
                 mime={task.mime}
-                size={42}
+                size={40}
                 error={isError}
               />
             )}
@@ -487,7 +516,7 @@ export function CaptureWindow({
                 noWrap
                 title={task.filename}
                 sx={{
-                  fontSize: 14,
+                  fontSize: 13.5,
                   fontWeight: 600,
                   letterSpacing: "-0.01em",
                   color: "text.primary",
@@ -499,150 +528,298 @@ export function CaptureWindow({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 1.5,
-                  mt: 0.3,
+                  gap: 1.25,
+                  mt: 0.25,
                 }}
               >
                 <Typography
                   className="tabular"
                   sx={{ fontSize: 11.5, color: "text.secondary" }}
                 >
-                  {hasTotal
-                    ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)}`
-                    : formatBytes(task.downloaded)}
+                  {isCompleted
+                    ? formatBytes(task.totalSize ?? task.downloaded)
+                    : hasTotal
+                      ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)}`
+                      : formatBytes(task.downloaded)}
                 </Typography>
-                {hasTotal && (
+                {!isCompleted && hasTotal && (
                   <Typography
                     className="tabular"
                     sx={{
                       fontSize: 11.5,
                       fontWeight: 500,
-                      color: isCompleted ? "success.main" : "text.secondary",
+                      color: "text.secondary",
                     }}
                   >
                     {`${pct}%`}
+                  </Typography>
+                )}
+                {isCompleted && stats.durationMs > 0 && (
+                  <Typography
+                    className="tabular"
+                    sx={{ fontSize: 11.5, color: "text.secondary" }}
+                  >
+                    {formatDuration(stats.durationMs)}
                   </Typography>
                 )}
               </Box>
             </Box>
           </Box>
 
-          {/* Clean telemetry + inset progress frame (or optional checksum strip when completed) */}
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.85 }}>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "baseline",
-                justifyContent: "space-between",
-                minHeight: 20,
-              }}
-            >
-              <Typography
-                className="tabular"
+          {/* Middle telemetry + Steam-style chart */}
+          {isCompleted ? (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1.15 }}>
+              <Box
                 sx={{
-                  fontSize: 15,
-                  fontWeight: 600,
-                  letterSpacing: "-0.02em",
-                  color: isDownloading
-                    ? "text.primary"
-                    : isError
-                      ? "error.main"
-                      : "text.secondary",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                  gap: 1,
                 }}
               >
-                {isDownloading
-                  ? formatSpeed(task.speed)
-                  : isError
-                    ? task.error || dict.failed
-                    : ""}
-              </Typography>
-              {etaStr && (
-                <Typography
-                  className="tabular"
-                  sx={{ fontSize: 12, color: "text.secondary" }}
+                <StatTile
+                  label={dict.average}
+                  value={formatSpeed(stats.avgNetBps)}
+                  bg={subtleTrackBg(theme)}
+                />
+                <StatTile
+                  label={dict.peak}
+                  value={formatSpeed(stats.peakNetBps)}
+                  bg={subtleTrackBg(theme)}
+                  accent="primary.main"
+                />
+                <StatTile
+                  label={dict.diskSpeed}
+                  value={formatSpeed(stats.peakDiskBps || stats.avgDiskBps)}
+                  bg={subtleTrackBg(theme)}
+                  accent="success.main"
+                />
+                <StatTile
+                  label={dict.elapsed}
+                  value={formatDuration(stats.durationMs)}
+                  bg={subtleTrackBg(theme)}
+                />
+              </Box>
+
+              {hashOpen ? (
+                <Box
+                  className="anim-fade-slide"
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    px: 1.25,
+                    height: 116,
+                    borderRadius: "9px",
+                    bgcolor: subtleTrackBg(theme),
+                  }}
                 >
-                  {etaStr}
-                </Typography>
+                  {hashLoading ? (
+                    <Box
+                      sx={{
+                        flex: 1,
+                        display: "flex",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <CircularProgress
+                        size={15}
+                        sx={{ color: "text.secondary" }}
+                      />
+                    </Box>
+                  ) : (
+                    <Box
+                      sx={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 1,
+                        width: "100%",
+                      }}
+                    >
+                      <Tooltip title={hashCopied ? dict.copied : hashValue || ""}>
+                        <Typography
+                          onClick={handleCopyHash}
+                          className="tabular"
+                          sx={{
+                            fontSize: 11.5,
+                            fontFamily: "ui-monospace, Consolas, monospace",
+                            color: hashCopied ? "success.main" : "text.primary",
+                            cursor: "pointer",
+                            wordBreak: "break-all",
+                          }}
+                        >
+                          {hashCopied ? dict.copied : hashValue || "—"}
+                        </Typography>
+                      </Tooltip>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <InputBase
+                          value={expectedHash}
+                          onChange={(e) => setExpectedHash(e.target.value)}
+                          placeholder="SHA-256"
+                          sx={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: 28,
+                            px: 1,
+                            borderRadius: "6px",
+                            bgcolor: "background.default",
+                            fontSize: 11.5,
+                            fontFamily: "ui-monospace, Consolas, monospace",
+                            border: "1px solid",
+                            borderColor:
+                              hashMatches === true
+                                ? "success.main"
+                                : hashMatches === false
+                                  ? "error.main"
+                                  : "divider",
+                          }}
+                        />
+                        {hashMatches !== null && (
+                          <Typography
+                            sx={{
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              flexShrink: 0,
+                              color: hashMatches ? "success.main" : "error.main",
+                            }}
+                          >
+                            {hashMatches ? dict.matched : dict.mismatch}
+                          </Typography>
+                        )}
+                      </Box>
+                    </Box>
+                  )}
+                </Box>
+              ) : (
+                <Box
+                  sx={{
+                    p: 1.25,
+                    borderRadius: "9px",
+                    bgcolor: subtleTrackBg(theme),
+                  }}
+                >
+                  <SpeedChart
+                    samples={stats.samples}
+                    height={96}
+                    netLabel={dict.netSpeed}
+                    diskLabel={dict.diskSpeed}
+                  />
+                </Box>
               )}
             </Box>
-
-            {isCompleted && hashOpen ? (
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {/* Live telemetry readout row */}
               <Box
-                className="anim-fade-slide"
                 sx={{
                   display: "flex",
-                  alignItems: "center",
-                  gap: 1,
+                  alignItems: "baseline",
+                  justifyContent: "space-between",
+                  minHeight: 22,
+                  gap: 1.5,
+                }}
+              >
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 2 }}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.65 }}>
+                    <Box
+                      sx={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: "2px",
+                        bgcolor: isError ? "error.main" : "primary.main",
+                      }}
+                    />
+                    <Typography
+                      className="tabular"
+                      sx={{
+                        fontSize: 14.5,
+                        fontWeight: 600,
+                        letterSpacing: "-0.02em",
+                        color: isDownloading
+                          ? "text.primary"
+                          : isError
+                            ? "error.main"
+                            : "text.secondary",
+                      }}
+                    >
+                      {isDownloading
+                        ? formatSpeed(task.speed)
+                        : isError
+                          ? task.error || dict.failed
+                          : formatSpeed(0)}
+                    </Typography>
+                  </Box>
+
+                  {!isError && (
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.6 }}>
+                      <Box
+                        sx={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: "50%",
+                          bgcolor: "success.main",
+                        }}
+                      />
+                      <Typography
+                        className="tabular"
+                        sx={{
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          color: "text.secondary",
+                        }}
+                      >
+                        {`${dict.diskSpeed} ${formatSpeed(task.diskSpeed || 0)}`}
+                      </Typography>
+                    </Box>
+                  )}
+                </Box>
+
+                <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.25 }}>
+                  {stats.peakNetBps > 0 && (
+                    <Typography
+                      className="tabular"
+                      sx={{ fontSize: 11, color: "text.secondary" }}
+                    >
+                      {`${dict.peak} ${formatSpeed(stats.peakNetBps)}`}
+                    </Typography>
+                  )}
+                  {etaStr && (
+                    <Typography
+                      className="tabular"
+                      sx={{
+                        fontSize: 12,
+                        fontWeight: 500,
+                        color: "text.secondary",
+                      }}
+                    >
+                      {etaStr}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+
+              {/* Steam-style live bars + disk curve */}
+              <Box
+                sx={{
                   px: 1.25,
-                  height: 36,
+                  py: 1,
                   borderRadius: "9px",
                   bgcolor: subtleTrackBg(theme),
                 }}
               >
-                {hashLoading ? (
-                  <CircularProgress size={13} sx={{ color: "text.secondary" }} />
-                ) : (
-                  <>
-                    <Tooltip title={hashCopied ? dict.copied : hashValue || ""}>
-                      <Typography
-                        onClick={handleCopyHash}
-                        className="tabular"
-                        sx={{
-                          fontSize: 11,
-                          fontFamily: "ui-monospace, Consolas, monospace",
-                          color: hashCopied ? "success.main" : "text.primary",
-                          cursor: "pointer",
-                          flexShrink: 0,
-                        }}
-                      >
-                        {hashCopied
-                          ? dict.copied
-                          : hashValue
-                            ? `${hashValue.slice(0, 12)}...${hashValue.slice(-8)}`
-                            : "—"}
-                      </Typography>
-                    </Tooltip>
-                    <InputBase
-                      value={expectedHash}
-                      onChange={(e) => setExpectedHash(e.target.value)}
-                      placeholder="SHA-256"
-                      sx={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: 24,
-                        px: 0.9,
-                        borderRadius: "6px",
-                        bgcolor: "background.default",
-                        fontSize: 11,
-                        fontFamily: "ui-monospace, Consolas, monospace",
-                        border: "1px solid",
-                        borderColor:
-                          hashMatches === true
-                            ? "success.main"
-                            : hashMatches === false
-                              ? "error.main"
-                              : "divider",
-                      }}
-                    />
-                    {hashMatches !== null && (
-                      <Typography
-                        sx={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          flexShrink: 0,
-                          color: hashMatches ? "success.main" : "error.main",
-                        }}
-                      >
-                        {hashMatches ? dict.matched : dict.mismatch}
-                      </Typography>
-                    )}
-                  </>
-                )}
+                <SpeedChart
+                  samples={stats.samples}
+                  live
+                  height={86}
+                  netLabel={dict.netSpeed}
+                  diskLabel={dict.diskSpeed}
+                />
               </Box>
-            ) : (
+
+              {/* Inset progress bar or segment grid */}
               <Box
                 sx={{
-                  p: 1.25,
+                  px: 1.25,
+                  py: 1,
                   borderRadius: "9px",
                   bgcolor: subtleTrackBg(theme),
                 }}
@@ -656,8 +833,8 @@ export function CaptureWindow({
                   segments={task.segments}
                 />
               </Box>
-            )}
-          </Box>
+            </Box>
+          )}
 
           {/* Crisp desktop footer */}
           <Box
@@ -789,6 +966,49 @@ export function CaptureWindow({
           <CircularProgress size={18} sx={{ color: "text.secondary" }} />
         </Box>
       )}
+    </Box>
+  );
+}
+
+function StatTile({
+  label,
+  value,
+  bg,
+  accent,
+}: {
+  label: string;
+  value: string;
+  bg: string;
+  accent?: string;
+}) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 0.35,
+        px: 1.25,
+        py: 0.9,
+        borderRadius: "8px",
+        bgcolor: bg,
+      }}
+    >
+      <Typography sx={{ fontSize: 10.5, color: "text.secondary", lineHeight: 1 }}>
+        {label}
+      </Typography>
+      <Typography
+        className="tabular"
+        noWrap
+        sx={{
+          fontSize: 12.5,
+          fontWeight: 600,
+          letterSpacing: "-0.01em",
+          color: accent || "text.primary",
+          lineHeight: 1.2,
+        }}
+      >
+        {value}
+      </Typography>
     </Box>
   );
 }

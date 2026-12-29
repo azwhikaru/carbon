@@ -35,6 +35,10 @@ export const api = {
   resetCategoryRules: () => invoke<AppSettings>("reset_category_rules"),
   deleteDownload: (id: string, deleteFile: boolean) =>
     invoke<void>("delete_download", { id, deleteFile }),
+  deleteTasks: (ids: string[], deleteFile: boolean) =>
+    invoke<number>("delete_tasks", { ids, deleteFile }),
+  pauseTasks: (ids: string[]) => invoke<void>("pause_tasks", { ids }),
+  resumeTasks: (ids: string[]) => invoke<void>("resume_tasks", { ids }),
   pauseAll: () => invoke<void>("pause_all"),
   resumeAll: () => invoke<void>("resume_all"),
   clearCompleted: () => invoke<void>("clear_completed"),
