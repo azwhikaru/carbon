@@ -1,7 +1,7 @@
 use crate::bridge::BridgeState;
 use crate::engine::DownloadEngine;
 use crate::models::{AddTaskRequest, AppSettings, BridgeConfirmPayload, DownloadTask, ProbeResult};
-use crate::spawn_capture_window;
+use crate::spawn_stats_window;
 use serde::Serialize;
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -48,8 +48,18 @@ pub fn discard_confirm_payload(state: State<'_, AppState>, confirm_id: String) {
 }
 
 #[tauri::command]
-pub async fn open_task_window(app: AppHandle, task_id: String) -> Result<(), String> {
-    spawn_capture_window(&app, "task", &task_id);
+pub async fn open_task_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<(), String> {
+    let task = state
+        .engine
+        .get_task(&task_id)
+        .await
+        .ok_or_else(|| "Task not found".to_string())?;
+    let settings = state.engine.get_settings().await;
+    spawn_stats_window(&app, task, settings);
     Ok(())
 }
 
@@ -112,6 +122,20 @@ pub async fn compute_task_sha256(
         .await
         .ok_or_else(|| "Task not found".to_string())?;
     crate::engine::compute_file_sha256(std::path::PathBuf::from(task.file_path)).await
+}
+
+#[tauri::command]
+pub async fn compute_task_hash(
+    state: State<'_, AppState>,
+    id: String,
+    algorithm: String,
+) -> Result<String, String> {
+    let task = state
+        .engine
+        .get_task(&id)
+        .await
+        .ok_or_else(|| "Task not found".to_string())?;
+    crate::engine::compute_file_hash(std::path::PathBuf::from(task.file_path), &algorithm).await
 }
 
 #[tauri::command]

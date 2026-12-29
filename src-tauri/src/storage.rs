@@ -67,6 +67,12 @@ impl Storage {
         if !matches!(settings.proxy_mode.as_str(), "system" | "none" | "custom") {
             settings.proxy_mode = "system".to_string();
         }
+        if !matches!(settings.verify_effect.as_str(), "wave" | "confetti" | "none") {
+            settings.verify_effect = "wave".to_string();
+        }
+        settings.user_agent = settings.user_agent.trim().to_string();
+        settings.category_priority =
+            crate::engine::classify::normalize_category_priority(settings.category_priority);
         if settings.download_dir.trim().is_empty() {
             settings.download_dir = default_download_dir().to_string_lossy().to_string();
         }

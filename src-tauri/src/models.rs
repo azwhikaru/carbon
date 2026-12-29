@@ -177,6 +177,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_verify_effect() -> String {
+    "wave".to_string()
+}
+
+fn default_category_priority() -> Vec<String> {
+    vec![
+        "extension".to_string(),
+        "mime".to_string(),
+        "signature".to_string(),
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -200,8 +212,22 @@ pub struct AppSettings {
     pub proxy_username: String,
     #[serde(default)]
     pub proxy_password: String,
+    #[serde(default)]
+    pub user_agent: String,
+    #[serde(default = "default_true")]
+    pub use_browser_headers: bool,
+    #[serde(default = "default_verify_effect")]
+    pub verify_effect: String,
     #[serde(default = "default_true")]
     pub organize_by_category: bool,
+    #[serde(default = "default_true")]
+    pub classify_by_extension: bool,
+    #[serde(default = "default_true")]
+    pub classify_by_mime: bool,
+    #[serde(default = "default_true")]
+    pub classify_by_signature: bool,
+    #[serde(default = "default_category_priority")]
+    pub category_priority: Vec<String>,
     #[serde(default = "default_category_rules")]
     pub category_rules: Vec<CategoryRule>,
 }
@@ -226,7 +252,14 @@ impl Default for AppSettings {
             proxy_url: String::new(),
             proxy_username: String::new(),
             proxy_password: String::new(),
+            user_agent: String::new(),
+            use_browser_headers: true,
+            verify_effect: default_verify_effect(),
             organize_by_category: true,
+            classify_by_extension: true,
+            classify_by_mime: true,
+            classify_by_signature: true,
+            category_priority: default_category_priority(),
             category_rules: default_category_rules(),
         }
     }

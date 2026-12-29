@@ -7,16 +7,18 @@ pub mod storage;
 use crate::bridge::{spawn_bridge, BridgeState, DesktopBridgeHooks};
 use crate::commands::AppState;
 use crate::engine::{DownloadEngine, EventSink};
-use crate::models::{DownloadTask, ProgressTick};
+use crate::models::{AppSettings, DownloadTask, ProgressTick};
 use crate::storage::{default_data_dir, Storage};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::window::Color;
+use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 
 const TRAY_ID: &str = "carbon-tray";
+const STATS_WINDOW_LABEL: &str = "capture-stats";
 
 struct TauriEventSink {
     app: AppHandle,
@@ -49,6 +51,7 @@ impl EventSink for TauriEventSink {
 
 struct TauriBridgeHooks {
     app: AppHandle,
+    engine: DownloadEngine,
 }
 
 impl DesktopBridgeHooks for TauriBridgeHooks {
@@ -57,15 +60,102 @@ impl DesktopBridgeHooks for TauriBridgeHooks {
     }
 
     fn open_download_window(&self, task_id: String) {
-        spawn_capture_window(&self.app, "task", &task_id);
+        let app = self.app.clone();
+        let engine = self.engine.clone();
+        tauri::async_runtime::spawn(async move {
+            let task = engine.get_task(&task_id).await;
+            let settings = engine.get_settings().await;
+            spawn_capture_window(&app, "task", &task_id, task, settings);
+        });
     }
 
     fn open_confirm_window(&self, confirm_id: String) {
-        spawn_capture_window(&self.app, "confirm", &confirm_id);
+        let app = self.app.clone();
+        let engine = self.engine.clone();
+        tauri::async_runtime::spawn(async move {
+            let task = engine.get_task(&confirm_id).await;
+            let settings = engine.get_settings().await;
+            spawn_capture_window(&app, "confirm", &confirm_id, task, settings);
+        });
     }
 }
 
-pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
+fn resolve_window_theme(app: &AppHandle, settings: &AppSettings) -> (&'static str, Color) {
+    let is_dark = match settings.theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => app
+            .get_webview_window("main")
+            .and_then(|w| w.theme().ok())
+            .map(|t| matches!(t, Theme::Dark))
+            .unwrap_or(false),
+    };
+    if is_dark {
+        ("dark", Color(20, 20, 22, 255))
+    } else {
+        ("light", Color(255, 255, 255, 255))
+    }
+}
+
+fn build_bootstrap_script(
+    task: Option<&DownloadTask>,
+    settings: &AppSettings,
+    resolved_mode: &str,
+) -> String {
+    let payload = serde_json::json!({
+        "task": task,
+        "settings": settings,
+        "resolvedMode": resolved_mode,
+    });
+    let json = serde_json::to_string(&payload).unwrap_or_else(|_| "null".to_string());
+    format!("window.__CARBON_BOOTSTRAP__ = {json};")
+}
+
+pub fn spawn_stats_window(app: &AppHandle, task: DownloadTask, settings: AppSettings) {
+    if let Some(existing) = app.get_webview_window(STATS_WINDOW_LABEL) {
+        let _ = existing.emit("capture:switch", &task);
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return;
+    }
+
+    let (resolved_mode, bg_color) = resolve_window_theme(app, &settings);
+    let init_script = build_bootstrap_script(Some(&task), &settings, resolved_mode);
+    let url = format!("index.html?view=capture&stats=1&task={}", task.id);
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        let builder = WebviewWindowBuilder::new(
+            &app_clone,
+            STATS_WINDOW_LABEL,
+            WebviewUrl::App(PathBuf::from(url)),
+        )
+        .title("Carbon")
+        .inner_size(500.0, 386.0)
+        .resizable(false)
+        .decorations(false)
+        .shadow(true)
+        .center()
+        .background_color(bg_color)
+        .initialization_script(&init_script)
+        .visible(true)
+        .focused(true)
+        .zoom_hotkeys_enabled(false);
+
+        #[cfg(target_os = "windows")]
+        let builder = builder.browser_accelerator_keys(false);
+
+        let _ = builder.build();
+    });
+}
+
+pub fn spawn_capture_window(
+    app: &AppHandle,
+    kind: &str,
+    id: &str,
+    task: Option<DownloadTask>,
+    settings: AppSettings,
+) {
     let short_id: String = id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -94,6 +184,8 @@ pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
         (500.0, 386.0)
     };
 
+    let (resolved_mode, bg_color) = resolve_window_theme(app, &settings);
+    let init_script = build_bootstrap_script(task.as_ref(), &settings, resolved_mode);
     let url = format!("index.html?view=capture&{kind}={id}");
     let app_clone = app.clone();
     std::thread::spawn(move || {
@@ -108,6 +200,8 @@ pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
         .decorations(false)
         .shadow(true)
         .center()
+        .background_color(bg_color)
+        .initialization_script(&init_script)
         .visible(true)
         .focused(true)
         .zoom_hotkeys_enabled(false);
@@ -240,15 +334,18 @@ pub fn run() {
             let sink = Arc::new(TauriEventSink {
                 app: handle.clone(),
             });
-            let hooks = Arc::new(TauriBridgeHooks {
-                app: handle.clone(),
-            });
             let (engine, bridge) = tauri::async_runtime::block_on(async move {
                 let engine = DownloadEngine::new(storage, sink);
+                let hooks = Arc::new(TauriBridgeHooks {
+                    app: handle.clone(),
+                    engine: engine.clone(),
+                });
                 let bridge = BridgeState::new(engine.clone(), hooks);
                 spawn_bridge(bridge.clone());
                 (engine, bridge)
             });
+
+            let handle = app.handle().clone();
 
             app.manage(AppState {
                 engine: engine.clone(),
@@ -271,7 +368,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Standalone capture windows close normally without hiding the main window
+            // Keep reusable stats window warm so reopening takes <10ms without white flash
+            if window.label() == STATS_WINDOW_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
+            // Standalone per-task capture windows close normally without hiding the main window
             if window.label() != "main" {
                 return;
             }
@@ -289,9 +394,11 @@ pub fn run() {
                     let _ = window.hide();
                 } else if let Some(st) = app.try_state::<AppState>() {
                     let eng = st.engine.clone();
+                    let app_exit = app.clone();
                     tauri::async_runtime::block_on(async move {
                         eng.shutdown_gracefully().await;
                     });
+                    app_exit.exit(0);
                 }
             }
         })
@@ -309,6 +416,7 @@ pub fn run() {
             commands::retry_download,
             commands::retry_all_failed,
             commands::compute_task_sha256,
+            commands::compute_task_hash,
             commands::reset_category_rules,
             commands::delete_download,
             commands::delete_tasks,

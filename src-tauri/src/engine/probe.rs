@@ -44,6 +44,19 @@ pub fn sanitize_headers(raw: &HashMap<String, String>) -> HashMap<String, String
     out
 }
 
+pub fn apply_default_user_agent(headers: &mut HashMap<String, String>, configured_ua: &str) {
+    let trimmed = configured_ua.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let has_ua = headers
+        .keys()
+        .any(|k| k.trim().eq_ignore_ascii_case("user-agent"));
+    if !has_ua && HeaderValue::from_str(trimmed).is_ok() {
+        headers.insert("User-Agent".to_string(), trimmed.to_string());
+    }
+}
+
 pub fn build_request_headers(custom: &HashMap<String, String>) -> HeaderMap {
     let mut map = HeaderMap::new();
     let mut has_ua = false;

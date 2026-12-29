@@ -224,6 +224,9 @@ struct BrowserDownloadPayload {
     referrer: Option<String>,
     cookies: Option<String>,
     user_agent: Option<String>,
+    origin: Option<String>,
+    accept_language: Option<String>,
+    headers: Option<HashMap<String, String>>,
     #[allow(dead_code)]
     mime: Option<String>,
     #[allow(dead_code)]
@@ -243,24 +246,43 @@ async fn handle_add_download(
             .into_response();
     }
 
+    let settings = state.engine.get_settings().await;
     let mut headers = HashMap::new();
-    if let Some(ref r) = payload.referrer {
-        if !r.trim().is_empty() {
-            headers.insert("Referer".to_string(), r.trim().to_string());
+    if settings.use_browser_headers {
+        if let Some(ref extra) = payload.headers {
+            for (k, v) in extra {
+                if !k.trim().is_empty() && !v.trim().is_empty() {
+                    headers.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
         }
-    }
-    if let Some(ref c) = payload.cookies {
-        if !c.trim().is_empty() {
-            headers.insert("Cookie".to_string(), c.trim().to_string());
+        if let Some(ref r) = payload.referrer {
+            if !r.trim().is_empty() {
+                headers.insert("Referer".to_string(), r.trim().to_string());
+            }
         }
-    }
-    if let Some(ref ua) = payload.user_agent {
-        if !ua.trim().is_empty() {
-            headers.insert("User-Agent".to_string(), ua.trim().to_string());
+        if let Some(ref c) = payload.cookies {
+            if !c.trim().is_empty() {
+                headers.insert("Cookie".to_string(), c.trim().to_string());
+            }
+        }
+        if let Some(ref ua) = payload.user_agent {
+            if !ua.trim().is_empty() {
+                headers.insert("User-Agent".to_string(), ua.trim().to_string());
+            }
+        }
+        if let Some(ref orig) = payload.origin {
+            if !orig.trim().is_empty() {
+                headers.insert("Origin".to_string(), orig.trim().to_string());
+            }
+        }
+        if let Some(ref lang) = payload.accept_language {
+            if !lang.trim().is_empty() {
+                headers.insert("Accept-Language".to_string(), lang.trim().to_string());
+            }
         }
     }
 
-    let settings = state.engine.get_settings().await;
     let auto_start = !settings.confirm_browser_downloads;
 
     // ALWAYS insert task into the queue immediately so cancelling never loses it

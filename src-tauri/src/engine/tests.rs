@@ -765,3 +765,119 @@ async fn capture_pause_resume_records_stats_and_batch_delete() {
     engine.shutdown_gracefully().await;
     server.abort();
 }
+
+#[test]
+fn multi_algorithm_hashing_matches_rfc_vectors() {
+    use crate::engine::hash::hash_bytes;
+
+    assert_eq!(hash_bytes(b"", "crc32").unwrap(), "00000000");
+    assert_eq!(hash_bytes(b"", "md5").unwrap(), "d41d8cd98f00b204e9800998ecf8427e");
+    assert_eq!(
+        hash_bytes(b"", "sha1").unwrap(),
+        "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    );
+    assert_eq!(
+        hash_bytes(b"", "sha256").unwrap(),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        hash_bytes(b"", "sha384").unwrap(),
+        "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+    );
+    assert_eq!(
+        hash_bytes(b"", "sha512").unwrap(),
+        "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+    );
+
+    assert_eq!(hash_bytes(b"abc", "crc32").unwrap(), "352441c2");
+    assert_eq!(hash_bytes(b"abc", "md5").unwrap(), "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(
+        hash_bytes(b"abc", "sha1").unwrap(),
+        "a9993e364706816aba3e25717850c26c9cd0d89d"
+    );
+    assert_eq!(
+        hash_bytes(b"abc", "sha256").unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
+fn category_classification_priority_mime_and_signature() {
+    use crate::engine::classify::resolve_category_dir_with_context;
+
+    let base = Path::new("C:\\Downloads");
+    let png_magic = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+    let mp4_magic = [0x00u8, 0x00, 0x00, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm'];
+    let pdf_magic = b"%PDF-1.7\n";
+    let zip_magic = b"PK\x03\x04\x14\x00\x00\x00";
+
+    let mut settings = AppSettings {
+        organize_by_category: true,
+        classify_by_extension: true,
+        classify_by_mime: true,
+        classify_by_signature: true,
+        category_priority: vec![
+            "extension".to_string(),
+            "mime".to_string(),
+            "signature".to_string(),
+        ],
+        ..Default::default()
+    };
+
+    assert_eq!(
+        resolve_category_dir_with_context(base, "stream.bin", Some("video/mp4; codecs=avc1"), None, &settings),
+        base.join("Video")
+    );
+    assert_eq!(
+        resolve_category_dir_with_context(base, "blob.bin", Some("application/octet-stream"), Some(&png_magic), &settings),
+        base.join("Images")
+    );
+    assert_eq!(
+        resolve_category_dir_with_context(base, "blob.bin", None, Some(&mp4_magic), &settings),
+        base.join("Video")
+    );
+    assert_eq!(
+        resolve_category_dir_with_context(base, "blob.bin", None, Some(pdf_magic), &settings),
+        base.join("Documents")
+    );
+    assert_eq!(
+        resolve_category_dir_with_context(base, "blob.bin", None, Some(zip_magic), &settings),
+        base.join("Compressed")
+    );
+    assert_eq!(
+        resolve_category_dir_with_context(base, "fake.pdf", None, Some(&png_magic), &settings),
+        base.join("Documents")
+    );
+
+    settings.category_priority = vec![
+        "signature".to_string(),
+        "mime".to_string(),
+        "extension".to_string(),
+    ];
+    assert_eq!(
+        resolve_category_dir_with_context(base, "fake.pdf", None, Some(&png_magic), &settings),
+        base.join("Images")
+    );
+
+    settings.classify_by_signature = false;
+    settings.classify_by_mime = false;
+    assert_eq!(
+        resolve_category_dir_with_context(base, "fake.pdf", Some("video/mp4"), Some(&png_magic), &settings),
+        base.join("Documents")
+    );
+}
+
+#[test]
+fn user_agent_policy_respects_custom_and_existing_headers() {
+    use crate::engine::probe::apply_default_user_agent;
+
+    let mut h1 = HashMap::new();
+    apply_default_user_agent(&mut h1, "CarbonBot/1.0");
+    assert_eq!(h1.get("User-Agent").map(String::as_str), Some("CarbonBot/1.0"));
+
+    let mut h2 = HashMap::new();
+    h2.insert("user-agent".to_string(), "BrowserUA/99".to_string());
+    apply_default_user_agent(&mut h2, "CarbonBot/1.0");
+    assert_eq!(h2.get("user-agent").map(String::as_str), Some("BrowserUA/99"));
+    assert!(!h2.contains_key("User-Agent"));
+}

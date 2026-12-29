@@ -1,3 +1,5 @@
+pub mod classify;
+pub mod hash;
 pub mod hls;
 pub mod limiter;
 pub mod media;
@@ -8,12 +10,18 @@ pub mod writer;
 #[cfg(test)]
 mod tests;
 
+use crate::engine::classify::{
+    normalize_category_priority, read_file_header, resolve_category_dir_with_context,
+    sanitize_subfolder,
+};
 use crate::engine::hls::{is_hls_url_or_mime, run_hls_download};
 use crate::engine::limiter::{SpeedLimiter, SpeedMeter};
 use crate::engine::media::{is_video_page_url, resolve_media_url};
-use crate::engine::probe::{filename_from_url, probe_url, sanitize_filename, sanitize_headers};
+use crate::engine::probe::{
+    apply_default_user_agent, filename_from_url, probe_url, sanitize_filename, sanitize_headers,
+};
 use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
-use crate::engine::writer::unique_file_path;
+use crate::engine::writer::{finalize_file, unique_file_path};
 use crate::models::{
     AddTaskRequest, AppSettings, CategoryRule, DownloadTask, ProbeResult, ProgressTick,
     SpeedSample, TaskStats, TaskStatus,
@@ -176,19 +184,6 @@ pub fn build_http_client(settings: &AppSettings) -> Result<Client, String> {
         .map_err(|e| format!("Failed to build HTTP client: {e}"))
 }
 
-fn sanitize_subfolder(raw: &str) -> String {
-    let base = raw.trim().replace("..", "");
-    let cleaned: String = base
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
-            c if c.is_control() => '_',
-            other => other,
-        })
-        .collect();
-    cleaned.trim().trim_matches('.').to_string()
-}
-
 pub fn normalize_category_rules(rules: Vec<CategoryRule>) -> Vec<CategoryRule> {
     rules
         .into_iter()
@@ -215,27 +210,7 @@ pub fn normalize_category_rules(rules: Vec<CategoryRule>) -> Vec<CategoryRule> {
 }
 
 pub fn resolve_category_dir(base_dir: &Path, filename: &str, settings: &AppSettings) -> PathBuf {
-    if !settings.organize_by_category {
-        return base_dir.to_path_buf();
-    }
-    let ext = match filename.rfind('.') {
-        Some(idx) if idx + 1 < filename.len() => filename[idx + 1..].to_ascii_lowercase(),
-        _ => return base_dir.to_path_buf(),
-    };
-    for rule in &settings.category_rules {
-        let folder = sanitize_subfolder(&rule.folder);
-        if folder.is_empty() {
-            continue;
-        }
-        if rule
-            .extensions
-            .iter()
-            .any(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case(&ext))
-        {
-            return base_dir.join(folder);
-        }
-    }
-    base_dir.to_path_buf()
+    resolve_category_dir_with_context(base_dir, filename, None, None, settings)
 }
 
 impl DownloadEngine {
@@ -413,7 +388,9 @@ impl DownloadEngine {
         url: &str,
         headers: Option<HashMap<String, String>>,
     ) -> Result<ProbeResult, String> {
-        let filtered = headers.map(|h| sanitize_headers(&h)).unwrap_or_default();
+        let mut filtered = headers.map(|h| sanitize_headers(&h)).unwrap_or_default();
+        let settings = self.get_settings().await;
+        apply_default_user_agent(&mut filtered, &settings.user_agent);
         let client = self.http_client().await;
         probe_url(&client, url, &filtered).await
     }
@@ -452,6 +429,11 @@ impl DownloadEngine {
         }
         next.proxy_url = next.proxy_url.trim().to_string();
         next.proxy_username = next.proxy_username.trim().to_string();
+        next.user_agent = next.user_agent.trim().to_string();
+        if !matches!(next.verify_effect.as_str(), "wave" | "confetti" | "none") {
+            next.verify_effect = "wave".to_string();
+        }
+        next.category_priority = normalize_category_priority(next.category_priority);
         next.category_rules = normalize_category_rules(next.category_rules);
         if next.download_dir.trim().is_empty() {
             next.download_dir = crate::storage::default_download_dir()
@@ -490,13 +472,14 @@ impl DownloadEngine {
             return Err("Unsupported URL scheme".to_string());
         }
 
-        let headers = req
+        let mut headers = req
             .headers
             .as_ref()
             .map(sanitize_headers)
             .unwrap_or_default();
 
         let settings = self.get_settings().await;
+        apply_default_user_agent(&mut headers, &settings.user_agent);
         let has_override_name = req
             .filename
             .as_deref()
@@ -1134,6 +1117,48 @@ impl DownloadEngine {
                                 final_path,
                                 total_size,
                             } => {
+                                let mut resolved_path = final_path;
+                                let mut resolved_save_dir = t.save_dir.clone();
+                                let mut resolved_name = resolved_path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| t.filename.clone());
+
+                                if settings.organize_by_category && settings.classify_by_signature {
+                                    let base_dir = PathBuf::from(&settings.download_dir);
+                                    let cur_dir = Path::new(&t.save_dir);
+                                    let inside_base =
+                                        cur_dir == base_dir || cur_dir.parent() == Some(base_dir.as_path());
+                                    if inside_base {
+                                        let path_for_read = resolved_path.clone();
+                                        let header_bytes = tokio::task::spawn_blocking(move || {
+                                            read_file_header(&path_for_read)
+                                        })
+                                        .await
+                                        .ok()
+                                        .flatten();
+                                        let target_dir = resolve_category_dir_with_context(
+                                            &base_dir,
+                                            &resolved_name,
+                                            t.mime.as_deref(),
+                                            header_bytes.as_deref(),
+                                            &settings,
+                                        );
+                                        if resolved_path.parent() != Some(target_dir.as_path()) {
+                                            let dest = target_dir.join(&resolved_name);
+                                            if let Ok(moved) = finalize_file(&resolved_path, &dest) {
+                                                resolved_save_dir =
+                                                    target_dir.to_string_lossy().to_string();
+                                                resolved_name = moved
+                                                    .file_name()
+                                                    .map(|n| n.to_string_lossy().to_string())
+                                                    .unwrap_or(resolved_name);
+                                                resolved_path = moved;
+                                            }
+                                        }
+                                    }
+                                }
+
                                 let run_ms = handle.started_instant.elapsed().as_millis().max(1) as u64;
                                 let duration_ms = t.stats.duration_ms.saturating_add(run_ms).max(1);
                                 let avg_net_bps = total_size.saturating_mul(1000) / duration_ms;
@@ -1167,10 +1192,9 @@ impl DownloadEngine {
                                     duration_ms,
                                     samples,
                                 };
-                                t.file_path = final_path.to_string_lossy().to_string();
-                                if let Some(name) = final_path.file_name() {
-                                    t.filename = name.to_string_lossy().to_string();
-                                }
+                                t.save_dir = resolved_save_dir;
+                                t.file_path = resolved_path.to_string_lossy().to_string();
+                                t.filename = resolved_name;
                                 t.total_size = Some(total_size);
                                 t.downloaded = total_size;
                                 t.status = TaskStatus::Completed;
@@ -1293,7 +1317,13 @@ impl DownloadEngine {
         let save_dir_path = if current_dir == base_dir
             || current_dir.parent() == Some(base_dir)
         {
-            resolve_category_dir(base_dir, &desired, &settings)
+            resolve_category_dir_with_context(
+                base_dir,
+                &desired,
+                task.mime.as_deref(),
+                None,
+                &settings,
+            )
         } else {
             current_dir.to_path_buf()
         };
@@ -1366,22 +1396,9 @@ impl DownloadEngine {
 }
 
 pub async fn compute_file_sha256(file_path: PathBuf) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || -> Result<String, String> {
-        use sha2::{Digest, Sha256};
-        use std::io::Read;
+    hash::compute_file_hash(file_path, "sha256").await
+}
 
-        let mut file = fs::File::open(&file_path).map_err(|e| format!("File error: {e}"))?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 256 * 1024];
-        loop {
-            let n = file.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        Ok(format!("{:x}", hasher.finalize()))
-    })
-    .await
-    .map_err(|e| format!("Hash task error: {e}"))?
+pub async fn compute_file_hash(file_path: PathBuf, algorithm: &str) -> Result<String, String> {
+    hash::compute_file_hash(file_path, algorithm).await
 }
