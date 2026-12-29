@@ -2,8 +2,6 @@ import ArrowDownwardRounded from "@mui/icons-material/ArrowDownwardRounded";
 import CleaningServicesRounded from "@mui/icons-material/CleaningServicesRounded";
 import PauseRounded from "@mui/icons-material/PauseRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
-import PublicRounded from "@mui/icons-material/PublicRounded";
-import SpeedRounded from "@mui/icons-material/SpeedRounded";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import type { Dict } from "../i18n";
 import { formatSpeed } from "../lib/format";
@@ -22,12 +20,6 @@ interface StatusBarProps {
   onCycleSpeedLimit: () => void;
 }
 
-function shortLimit(bps: number): string {
-  const mb = bps / (1024 * 1024);
-  if (mb >= 1) return `${Math.round(mb)}M`;
-  return `${Math.round(bps / 1024)}K`;
-}
-
 export function StatusBar({
   totalSpeed,
   activeCount,
@@ -41,6 +33,9 @@ export function StatusBar({
   onClearCompleted,
   onCycleSpeedLimit,
 }: StatusBarProps) {
+  const limitLabel =
+    speedLimitBps > 0 ? formatSpeed(speedLimitBps) : dict.unlimited;
+
   return (
     <Box
       component="footer"
@@ -49,47 +44,46 @@ export function StatusBar({
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        height: 34,
+        height: 28,
         flexShrink: 0,
-        px: 2,
-        bgcolor: "background.default",
+        px: 1.75,
+        bgcolor: "background.paper",
         borderTop: "1px solid",
         borderColor: "divider",
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.6 }}>
         {activeCount > 0 ? (
           <>
-            <ArrowDownwardRounded sx={{ fontSize: 13, color: "primary.main" }} />
+            <ArrowDownwardRounded sx={{ fontSize: 12, color: "primary.main" }} />
             <Typography
               className="tabular"
-              sx={{ fontSize: 11.5, fontWeight: 500, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}
             >
               {formatSpeed(totalSpeed)}
             </Typography>
           </>
         ) : (
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: "50%",
-              bgcolor: "text.secondary",
-              opacity: 0.35,
-            }}
-          />
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+            {dict.idle}
+          </Typography>
         )}
       </Box>
 
-      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
         {activeCount > 0 && (
           <Tooltip title={dict.pauseAll}>
             <IconButton
               aria-label={dict.pauseAll}
               onClick={onPauseAll}
-              sx={{ width: 26, height: 26, color: "text.secondary" }}
+              sx={{
+                width: 22,
+                height: 22,
+                borderRadius: "5px",
+                color: "text.secondary",
+              }}
             >
-              <PauseRounded sx={{ fontSize: 15 }} />
+              <PauseRounded sx={{ fontSize: 13 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -99,9 +93,14 @@ export function StatusBar({
             <IconButton
               aria-label={dict.resumeAll}
               onClick={onResumeAll}
-              sx={{ width: 26, height: 26, color: "text.secondary" }}
+              sx={{
+                width: 22,
+                height: 22,
+                borderRadius: "5px",
+                color: "text.secondary",
+              }}
             >
-              <PlayArrowRounded sx={{ fontSize: 15 }} />
+              <PlayArrowRounded sx={{ fontSize: 13 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -111,69 +110,59 @@ export function StatusBar({
             <IconButton
               aria-label={dict.clearCompleted}
               onClick={onClearCompleted}
-              sx={{ width: 26, height: 26, color: "text.secondary" }}
+              sx={{
+                width: 22,
+                height: 22,
+                borderRadius: "5px",
+                color: "text.secondary",
+              }}
             >
-              <CleaningServicesRounded sx={{ fontSize: 14 }} />
+              <CleaningServicesRounded sx={{ fontSize: 12 }} />
             </IconButton>
           </Tooltip>
         )}
 
-        <Tooltip
-          title={
-            speedLimitBps > 0 ? formatSpeed(speedLimitBps) : dict.unlimited
-          }
+        <Box
+          component="button"
+          type="button"
+          onClick={onCycleSpeedLimit}
+          className="tabular"
+          sx={{
+            border: "none",
+            bgcolor: "transparent",
+            cursor: "pointer",
+            height: 20,
+            px: 0.75,
+            borderRadius: "5px",
+            fontSize: 11,
+            color: speedLimitBps > 0 ? "primary.main" : "text.secondary",
+            "&:hover": { bgcolor: "action.hover" },
+          }}
         >
-          <IconButton
-            aria-label={dict.speedLimit}
-            onClick={onCycleSpeedLimit}
-            sx={{
-              height: 26,
-              px: speedLimitBps > 0 ? 0.75 : 0,
-              minWidth: 26,
-              gap: 0.5,
-              borderRadius: "8px",
-              color: speedLimitBps > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            <SpeedRounded sx={{ fontSize: 15 }} />
-            {speedLimitBps > 0 && (
-              <Typography
-                className="tabular"
-                sx={{ fontSize: 10.5, fontWeight: 600 }}
-              >
-                {shortLimit(speedLimitBps)}
-              </Typography>
-            )}
-          </IconButton>
-        </Tooltip>
+          {limitLabel}
+        </Box>
 
-        <Tooltip title={dict.browser}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.6,
+            pl: 0.25,
+          }}
+        >
           <Box
             sx={{
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: 26,
-              height: 26,
-              color: browserConnected ? "text.primary" : "text.secondary",
-              opacity: browserConnected ? 0.9 : 0.55,
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: browserConnected ? "success.main" : "text.secondary",
+              opacity: browserConnected ? 1 : 0.4,
             }}
-          >
-            <PublicRounded sx={{ fontSize: 15 }} />
-            <Box
-              sx={{
-                position: "absolute",
-                top: 4,
-                right: 3,
-                width: 5,
-                height: 5,
-                borderRadius: "50%",
-                bgcolor: browserConnected ? "success.main" : "text.secondary",
-              }}
-            />
-          </Box>
-        </Tooltip>
+          />
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+            {dict.browser}
+          </Typography>
+        </Box>
       </Box>
     </Box>
   );

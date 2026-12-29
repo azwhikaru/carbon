@@ -8,22 +8,24 @@ import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import RefreshRounded from "@mui/icons-material/RefreshRounded";
 import {
   Box,
+  Button,
   Divider,
-  IconButton,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
   Stack,
-  useTheme,
+  Typography,
 } from "@mui/material";
 import { useState } from "react";
 import type { Dict } from "../i18n";
-import type { DownloadTask } from "../types";
+import type { DownloadTask, ProgressStyle } from "../types";
+import { CarbonLogo } from "./CarbonLogo";
 import { DownloadRow } from "./DownloadRow";
 
 interface DownloadListProps {
   tasks: DownloadTask[];
+  progressStyle: ProgressStyle;
   selectedId: string | null;
   dict: Dict;
   onSelect: (id: string | null) => void;
@@ -33,6 +35,7 @@ interface DownloadListProps {
   onRetry: (id: string) => void;
   onOpen: (id: string) => void;
   onReveal: (id: string) => void;
+  onPopOut: (id: string) => void;
   onDelete: (id: string, deleteFile: boolean) => void;
 }
 
@@ -44,6 +47,7 @@ interface MenuState {
 
 export function DownloadList({
   tasks,
+  progressStyle,
   selectedId,
   dict,
   onSelect,
@@ -53,10 +57,9 @@ export function DownloadList({
   onRetry,
   onOpen,
   onReveal,
+  onPopOut,
   onDelete,
 }: DownloadListProps) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   const handleContextMenu = (task: DownloadTask, e: React.MouseEvent) => {
@@ -78,36 +81,34 @@ export function DownloadList({
         sx={{
           flex: 1,
           display: "flex",
+          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
+          gap: 1.5,
         }}
       >
-        <IconButton
-          aria-label={dict.newTask}
+        <Box sx={{ opacity: 0.22 }}>
+          <CarbonLogo size={32} />
+        </Box>
+        <Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>
+          {dict.noDownloads}
+        </Typography>
+        <Button
+          variant="outlined"
+          size="small"
           onClick={onOpenNew}
+          startIcon={<AddRounded sx={{ fontSize: "16px !important" }} />}
           sx={{
-            width: 56,
-            height: 56,
-            borderRadius: "50%",
+            height: 30,
+            px: 1.75,
+            fontSize: 12,
+            borderRadius: "7px",
             bgcolor: "background.paper",
-            color: "primary.main",
-            border: "1px solid",
-            borderColor: "divider",
-            boxShadow: isDark
-              ? "0 8px 28px rgba(0,0,0,0.4)"
-              : "0 8px 28px rgba(0,0,0,0.08)",
-            transition: "transform 160ms ease, box-shadow 160ms ease",
-            "&:hover": {
-              bgcolor: "background.paper",
-              transform: "translateY(-1px) scale(1.04)",
-              boxShadow: isDark
-                ? "0 12px 32px rgba(0,0,0,0.5)"
-                : "0 12px 32px rgba(0,122,255,0.14)",
-            },
+            "& .MuiButton-startIcon": { mr: 0.5, ml: -0.25 },
           }}
         >
-          <AddRounded sx={{ fontSize: 28 }} />
-        </IconButton>
+          {dict.newDownload}
+        </Button>
       </Box>
     );
   }
@@ -121,23 +122,27 @@ export function DownloadList({
       sx={{
         flex: 1,
         overflowY: "auto",
-        px: 2,
-        py: 1.5,
+        px: 1.5,
+        py: 1,
       }}
     >
-      <Stack spacing={0.85}>
+      <Stack spacing={0.6}>
         {tasks.map((task) => (
           <DownloadRow
             key={task.id}
             task={task}
+            progressStyle={progressStyle}
             selected={selectedId === task.id}
             dict={dict}
             onSelect={() => onSelect(task.id)}
+            onDoubleClick={() => {
+              if (task.status === "completed") onOpen(task.id);
+              else onPopOut(task.id);
+            }}
             onContextMenu={(e) => handleContextMenu(task, e)}
             onPause={() => onPause(task.id)}
             onResume={() => onResume(task.id)}
             onRetry={() => onRetry(task.id)}
-            onOpen={() => onOpen(task.id)}
             onReveal={() => onReveal(task.id)}
             onRemove={() => onDelete(task.id, false)}
           />
@@ -233,6 +238,23 @@ export function DownloadList({
             </ListItemIcon>
             <ListItemText
               primary={dict.retry}
+              slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
+            />
+          </MenuItem>
+        )}
+
+        {menu && menu.task.status !== "completed" && (
+          <MenuItem
+            onClick={() => {
+              onPopOut(menu.task.id);
+              closeMenu();
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: "24px !important" }}>
+              <OpenInNewRounded sx={{ fontSize: 14 }} />
+            </ListItemIcon>
+            <ListItemText
+              primary={dict.popOut}
               slotProps={{ primary: { sx: { fontSize: 12.5 } } }}
             />
           </MenuItem>

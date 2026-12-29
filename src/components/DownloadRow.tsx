@@ -1,135 +1,52 @@
-import AppsRounded from "@mui/icons-material/AppsRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
-import CodeRounded from "@mui/icons-material/CodeRounded";
-import DescriptionRounded from "@mui/icons-material/DescriptionRounded";
-import ErrorOutlineRounded from "@mui/icons-material/ErrorOutlineRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
-import ImageRounded from "@mui/icons-material/ImageRounded";
-import InsertDriveFileRounded from "@mui/icons-material/InsertDriveFileRounded";
-import Inventory2Rounded from "@mui/icons-material/Inventory2Rounded";
-import MovieRounded from "@mui/icons-material/MovieRounded";
-import MusicNoteRounded from "@mui/icons-material/MusicNoteRounded";
 import PauseRounded from "@mui/icons-material/PauseRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
 import RefreshRounded from "@mui/icons-material/RefreshRounded";
-import {
-  Box,
-  IconButton,
-  LinearProgress,
-  Tooltip,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, IconButton, Tooltip, Typography, useTheme } from "@mui/material";
 import type { Dict } from "../i18n";
 import {
   formatBytes,
   formatEta,
   formatShortTime,
   formatSpeed,
-  getFileCategory,
-  type FileCategory,
+  pathBasename,
 } from "../lib/format";
-import type { DownloadTask } from "../types";
-
-const CATEGORY_STYLE: Record<
-  FileCategory,
-  { color: string; bgLight: string; bgDark: string }
-> = {
-  video: {
-    color: "#AF52DE",
-    bgLight: "rgba(175,82,222,0.1)",
-    bgDark: "rgba(191,90,242,0.18)",
-  },
-  audio: {
-    color: "#FF2D55",
-    bgLight: "rgba(255,45,85,0.1)",
-    bgDark: "rgba(255,55,95,0.18)",
-  },
-  image: {
-    color: "#FF9500",
-    bgLight: "rgba(255,149,0,0.11)",
-    bgDark: "rgba(255,159,10,0.18)",
-  },
-  archive: {
-    color: "#5856D6",
-    bgLight: "rgba(88,86,214,0.1)",
-    bgDark: "rgba(94,92,230,0.18)",
-  },
-  doc: {
-    color: "#007AFF",
-    bgLight: "rgba(0,122,255,0.1)",
-    bgDark: "rgba(10,132,255,0.18)",
-  },
-  app: {
-    color: "#34C759",
-    bgLight: "rgba(52,199,89,0.11)",
-    bgDark: "rgba(48,209,88,0.18)",
-  },
-  code: {
-    color: "#32ADE6",
-    bgLight: "rgba(50,173,230,0.11)",
-    bgDark: "rgba(100,210,255,0.18)",
-  },
-  file: {
-    color: "#8E8E93",
-    bgLight: "rgba(142,142,147,0.1)",
-    bgDark: "rgba(152,152,157,0.16)",
-  },
-};
-
-function CategoryIcon({ category }: { category: FileCategory }) {
-  const sx = { fontSize: 20 };
-  switch (category) {
-    case "video":
-      return <MovieRounded sx={sx} />;
-    case "audio":
-      return <MusicNoteRounded sx={sx} />;
-    case "image":
-      return <ImageRounded sx={sx} />;
-    case "archive":
-      return <Inventory2Rounded sx={sx} />;
-    case "doc":
-      return <DescriptionRounded sx={sx} />;
-    case "app":
-      return <AppsRounded sx={sx} />;
-    case "code":
-      return <CodeRounded sx={sx} />;
-    default:
-      return <InsertDriveFileRounded sx={sx} />;
-  }
-}
+import type { DownloadTask, ProgressStyle } from "../types";
+import { CategoryBadge } from "./CategoryIcon";
+import { ProgressVisual } from "./ProgressVisual";
 
 interface DownloadRowProps {
   task: DownloadTask;
+  progressStyle: ProgressStyle;
   selected: boolean;
   dict: Dict;
   onSelect: () => void;
+  onDoubleClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onPause: () => void;
   onResume: () => void;
   onRetry: () => void;
-  onOpen: () => void;
   onReveal: () => void;
   onRemove: () => void;
 }
 
 export function DownloadRow({
   task,
+  progressStyle,
   selected,
   dict,
   onSelect,
+  onDoubleClick,
   onContextMenu,
   onPause,
   onResume,
   onRetry,
-  onOpen,
   onReveal,
   onRemove,
 }: DownloadRowProps) {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
-  const category = getFileCategory(task.filename, task.mime);
-  const catStyle = CATEGORY_STYLE[category];
 
   const isDownloading = task.status === "downloading";
   const isPaused = task.status === "paused";
@@ -139,21 +56,27 @@ export function DownloadRow({
 
   const hasTotal = task.totalSize !== null && task.totalSize > 0;
   const pct = hasTotal
-    ? Math.min(100, (task.downloaded / (task.totalSize as number)) * 100)
+    ? Math.min(100, Math.round((task.downloaded / (task.totalSize as number)) * 100))
     : 0;
 
-  const etaStr = formatEta(task.eta);
-  const barColor = isError
-    ? theme.palette.error.main
-    : isPaused
-      ? isDark
-        ? "rgba(152,152,157,0.5)"
-        : "rgba(142,142,147,0.55)"
-      : theme.palette.primary.main;
-
-  const trackColor = isDark
-    ? "rgba(255,255,255,0.08)"
-    : "rgba(0,0,0,0.06)";
+  let rightMetric = "";
+  let rightColor = "text.secondary";
+  if (isDownloading) {
+    const etaStr = formatEta(task.eta);
+    rightMetric = etaStr
+      ? `${formatSpeed(task.speed)} · ${etaStr}`
+      : formatSpeed(task.speed);
+    rightColor = "primary.main";
+  } else if (isQueued) {
+    rightMetric = dict.queued;
+  } else if (isPaused) {
+    rightMetric = dict.paused;
+  } else if (isError) {
+    rightMetric = dict.failed;
+    rightColor = "error.main";
+  } else if (isCompleted) {
+    rightMetric = formatBytes(task.totalSize ?? task.downloaded);
+  }
 
   const alwaysShowActions = isDownloading || isQueued || isError || selected;
 
@@ -162,79 +85,57 @@ export function DownloadRow({
       role="option"
       aria-selected={selected}
       onClick={onSelect}
-      onDoubleClick={() => {
-        if (isCompleted) onOpen();
-      }}
+      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       sx={{
         display: "flex",
         alignItems: "center",
+        height: 58,
         gap: 1.5,
-        px: 1.75,
-        py: 1.25,
-        borderRadius: "14px",
+        px: 1.5,
+        py: 1,
+        borderRadius: "10px",
         bgcolor: "background.paper",
         border: "1px solid",
         borderColor: selected
           ? isDark
-            ? "rgba(10,132,255,0.45)"
-            : "rgba(0,122,255,0.35)"
+            ? "rgba(10,132,255,0.48)"
+            : "rgba(0,122,255,0.38)"
           : "divider",
-        boxShadow: selected
-          ? isDark
-            ? "0 4px 16px rgba(0,0,0,0.32)"
-            : "0 4px 16px rgba(0,122,255,0.08)"
-          : isDark
-            ? "0 1px 2px rgba(0,0,0,0.2)"
-            : "0 1px 3px rgba(0,0,0,0.03)",
         cursor: "default",
-        transition:
-          "border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease",
+        transition: "border-color 120ms ease, background-color 120ms ease",
         "&:hover": {
-          boxShadow: isDark
-            ? "0 4px 14px rgba(0,0,0,0.28)"
-            : "0 4px 14px rgba(0,0,0,0.06)",
+          borderColor: selected
+            ? isDark
+              ? "rgba(10,132,255,0.58)"
+              : "rgba(0,122,255,0.46)"
+            : isDark
+              ? "rgba(255,255,255,0.14)"
+              : "rgba(0,0,0,0.12)",
         },
         "& .row-actions": {
           opacity: alwaysShowActions ? 1 : 0,
-          transition: "opacity 140ms ease",
+          transition: "opacity 120ms ease",
         },
         "&:hover .row-actions, &:focus-within .row-actions": {
           opacity: 1,
         },
       }}
     >
-      {/* Category squircle */}
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: 40,
-          height: 40,
-          flexShrink: 0,
-          borderRadius: "11px",
-          bgcolor: isError
-            ? isDark
-              ? "rgba(255,69,58,0.16)"
-              : "rgba(255,59,48,0.1)"
-            : isDark
-              ? catStyle.bgDark
-              : catStyle.bgLight,
-          color: isError ? "error.main" : catStyle.color,
-        }}
-      >
-        <CategoryIcon category={category} />
-      </Box>
+      <CategoryBadge
+        filename={task.filename}
+        mime={task.mime}
+        size={34}
+        error={isError}
+      />
 
-      {/* Main info */}
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           flex: 1,
           minWidth: 0,
-          gap: 0.75,
+          gap: 0.65,
         }}
       >
         <Box
@@ -249,140 +150,65 @@ export function DownloadRow({
             noWrap
             title={task.filename}
             sx={{
-              fontSize: 13.5,
+              fontSize: 13,
               fontWeight: 500,
               color: "text.primary",
-              letterSpacing: "-0.01em",
-              lineHeight: 1.3,
+              lineHeight: 1.25,
             }}
           >
             {task.filename}
           </Typography>
 
-          {isDownloading && (
+          <Tooltip title={isError && task.error ? task.error : ""}>
             <Typography
               className="tabular"
               sx={{
                 flexShrink: 0,
                 fontSize: 11.5,
-                fontWeight: 500,
-                color: "primary.main",
+                fontWeight: isDownloading || isError ? 500 : 400,
+                color: rightColor,
               }}
             >
-              {etaStr
-                ? `${formatSpeed(task.speed)} · ${etaStr}`
-                : formatSpeed(task.speed)}
+              {rightMetric}
             </Typography>
-          )}
-
-          {isCompleted && (
-            <Typography
-              className="tabular"
-              sx={{
-                flexShrink: 0,
-                fontSize: 12,
-                color: "text.secondary",
-              }}
-            >
-              {formatBytes(task.totalSize ?? task.downloaded)}
-            </Typography>
-          )}
-
-          {isError && (
-            <Tooltip title={task.error || dict.failed}>
-              <ErrorOutlineRounded
-                sx={{ flexShrink: 0, fontSize: 16, color: "error.main" }}
-              />
-            </Tooltip>
-          )}
+          </Tooltip>
         </Box>
 
         {isCompleted ? (
           <Typography
             className="tabular"
-            sx={{ fontSize: 11, color: "text.secondary", opacity: 0.8 }}
+            sx={{ fontSize: 11, color: "text.secondary" }}
           >
-            {formatShortTime(task.completedAt)}
+            {`${pathBasename(task.saveDir)} · ${formatShortTime(task.completedAt)}`}
           </Typography>
         ) : (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-            {isQueued || (isDownloading && !hasTotal) ? (
-              <LinearProgress
-                sx={{
-                  flex: 1,
-                  height: 4,
-                  borderRadius: 999,
-                  bgcolor: trackColor,
-                  "& .MuiLinearProgress-bar": {
-                    borderRadius: 999,
-                    bgcolor: barColor,
-                  },
-                }}
-              />
-            ) : (
-              <Box
-                sx={{
-                  position: "relative",
-                  flex: 1,
-                  height: 4,
-                  borderRadius: 999,
-                  overflow: "hidden",
-                  bgcolor: trackColor,
-                }}
-              >
-                {hasTotal && task.segments.length > 0 ? (
-                  task.segments.map((seg) => {
-                    const total = task.totalSize as number;
-                    const leftPct = (seg.start / total) * 100;
-                    const widthPct = (seg.downloaded / total) * 100;
-                    if (widthPct <= 0) return null;
-                    return (
-                      <Box
-                        key={seg.id}
-                        sx={{
-                          position: "absolute",
-                          top: 0,
-                          bottom: 0,
-                          left: `${leftPct}%`,
-                          width: `${widthPct}%`,
-                          bgcolor: barColor,
-                          transition: "width 140ms linear",
-                        }}
-                      />
-                    );
-                  })
-                ) : (
-                  <Box
-                    sx={{
-                      height: "100%",
-                      width: `${pct}%`,
-                      borderRadius: 999,
-                      bgcolor: barColor,
-                      transition: "width 140ms linear",
-                    }}
-                  />
-                )}
-              </Box>
-            )}
-
+            <ProgressVisual
+              style={progressStyle}
+              variant="row"
+              status={task.status}
+              downloaded={task.downloaded}
+              totalSize={task.totalSize}
+              segments={task.segments}
+            />
             <Typography
               className="tabular"
               sx={{
                 flexShrink: 0,
                 fontSize: 11,
                 color: "text.secondary",
-                opacity: 0.85,
+                minWidth: hasTotal ? 108 : 54,
+                textAlign: "right",
               }}
             >
               {hasTotal
-                ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)}`
+                ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)} · ${pct}%`
                 : formatBytes(task.downloaded)}
             </Typography>
           </Box>
         )}
       </Box>
 
-      {/* Action buttons */}
       <Box
         className="row-actions"
         sx={{ display: "flex", alignItems: "center", gap: 0.25, flexShrink: 0 }}
@@ -395,9 +221,9 @@ export function DownloadRow({
                 e.stopPropagation();
                 onPause();
               }}
-              sx={{ width: 30, height: 30, color: "text.secondary" }}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
             >
-              <PauseRounded sx={{ fontSize: 18 }} />
+              <PauseRounded sx={{ fontSize: 16 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -410,9 +236,9 @@ export function DownloadRow({
                 e.stopPropagation();
                 onResume();
               }}
-              sx={{ width: 30, height: 30, color: "primary.main" }}
+              sx={{ width: 26, height: 26, color: "primary.main" }}
             >
-              <PlayArrowRounded sx={{ fontSize: 19 }} />
+              <PlayArrowRounded sx={{ fontSize: 17 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -425,9 +251,9 @@ export function DownloadRow({
                 e.stopPropagation();
                 onRetry();
               }}
-              sx={{ width: 30, height: 30, color: "error.main" }}
+              sx={{ width: 26, height: 26, color: "error.main" }}
             >
-              <RefreshRounded sx={{ fontSize: 18 }} />
+              <RefreshRounded sx={{ fontSize: 16 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -440,9 +266,9 @@ export function DownloadRow({
                 e.stopPropagation();
                 onReveal();
               }}
-              sx={{ width: 30, height: 30, color: "text.secondary" }}
+              sx={{ width: 26, height: 26, color: "text.secondary" }}
             >
-              <FolderOpenRounded sx={{ fontSize: 17 }} />
+              <FolderOpenRounded sx={{ fontSize: 15 }} />
             </IconButton>
           </Tooltip>
         )}
@@ -455,8 +281,8 @@ export function DownloadRow({
               onRemove();
             }}
             sx={{
-              width: 30,
-              height: 30,
+              width: 26,
+              height: 26,
               color: "text.secondary",
               "&:hover": {
                 color: "error.main",
@@ -466,7 +292,7 @@ export function DownloadRow({
               },
             }}
           >
-            <CloseRounded sx={{ fontSize: 17 }} />
+            <CloseRounded sx={{ fontSize: 15 }} />
           </IconButton>
         </Tooltip>
       </Box>

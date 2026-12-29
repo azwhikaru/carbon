@@ -13,6 +13,13 @@ import type {
 
 export const api = {
   listTasks: () => invoke<DownloadTask[]>("list_tasks"),
+  getTask: (id: string) => invoke<DownloadTask | null>("get_task", { id }),
+  getConfirmPayload: (confirmId: string) =>
+    invoke<BridgeConfirmPayload | null>("get_confirm_payload", { confirmId }),
+  discardConfirmPayload: (confirmId: string) =>
+    invoke<void>("discard_confirm_payload", { confirmId }),
+  openTaskWindow: (taskId: string) =>
+    invoke<void>("open_task_window", { taskId }),
   probeUrl: (url: string, headers?: Record<string, string>) =>
     invoke<ProbeResult>("probe_url", { url, headers }),
   addDownload: (req: AddTaskRequest) =>
@@ -58,10 +65,8 @@ export function onTasksChanged(handler: () => void): Promise<UnlistenFn> {
   return listen<null>("download:changed", () => handler());
 }
 
-export function onBridgeConfirm(
-  handler: (payload: BridgeConfirmPayload) => void
+export function onSettingsUpdated(
+  handler: (settings: AppSettings) => void
 ): Promise<UnlistenFn> {
-  return listen<BridgeConfirmPayload>("bridge:confirm", (e) =>
-    handler(e.payload)
-  );
+  return listen<AppSettings>("settings:updated", (e) => handler(e.payload));
 }

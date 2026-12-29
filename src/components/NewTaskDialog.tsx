@@ -1,16 +1,13 @@
-import DownloadRounded from "@mui/icons-material/DownloadRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
-import InsertDriveFileRounded from "@mui/icons-material/InsertDriveFileRounded";
-import LinkRounded from "@mui/icons-material/LinkRounded";
 import {
   Box,
   Button,
   CircularProgress,
   Dialog,
+  IconButton,
   InputBase,
   Stack,
   Typography,
-  useTheme,
 } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
@@ -37,7 +34,6 @@ export function NewTaskDialog({
   onClose,
   onSubmit,
 }: NewTaskDialogProps) {
-  const theme = useTheme();
   const [url, setUrl] = useState(initialUrl);
   const [filename, setFilename] = useState(initialFilename);
   const [saveDir, setSaveDir] = useState(defaultDir);
@@ -120,74 +116,61 @@ export function NewTaskDialog({
   };
 
   const valid = isHttpUrl(url);
-  const fieldBg =
-    theme.palette.mode === "dark"
-      ? "rgba(255,255,255,0.07)"
-      : "rgba(0,0,0,0.045)";
 
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth={false} slotProps={{ paper: { sx: { maxWidth: 410 } } }}>
+    <Dialog
+      open
+      onClose={onClose}
+      fullWidth
+      maxWidth={false}
+      slotProps={{ paper: { sx: { maxWidth: 430 } } }}
+    >
       <Box component="form" onSubmit={handleSubmit} sx={{ p: 2.25 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            mb: 1.75,
+          }}
+        >
+          <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
+            {dict.newDownload}
+          </Typography>
+          {probing ? (
+            <CircularProgress size={13} sx={{ color: "text.secondary" }} />
+          ) : (
+            size !== null && (
+              <Typography
+                className="tabular"
+                sx={{ fontSize: 12, color: "text.secondary" }}
+              >
+                {formatBytes(size)}
+              </Typography>
+            )
+          )}
+        </Box>
+
         <Stack spacing={1.25}>
-          {/* URL */}
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              height: 40,
-              px: 1.5,
-              gap: 1.25,
-              borderRadius: "11px",
-              bgcolor: fieldBg,
-            }}
-          >
-            <LinkRounded sx={{ fontSize: 18, color: "text.secondary", flexShrink: 0 }} />
+          <FieldRow label={dict.url}>
             <InputBase
               inputRef={urlRef}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://"
               sx={{
-                flex: 1,
-                bgcolor: "transparent",
-                fontSize: 13,
-                "& input": { p: 0 },
+                width: "100%",
+                height: 34,
+                px: 1.25,
+                borderRadius: "7px",
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.default",
               }}
             />
-            {probing ? (
-              <CircularProgress size={14} sx={{ color: "text.secondary" }} />
-            ) : (
-              size !== null && (
-                <Typography
-                  className="tabular"
-                  sx={{
-                    flexShrink: 0,
-                    fontSize: 11.5,
-                    fontWeight: 500,
-                    color: "text.secondary",
-                  }}
-                >
-                  {formatBytes(size)}
-                </Typography>
-              )
-            )}
-          </Box>
+          </FieldRow>
 
-          {/* Filename */}
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              height: 40,
-              px: 1.5,
-              gap: 1.25,
-              borderRadius: "11px",
-              bgcolor: fieldBg,
-            }}
-          >
-            <InsertDriveFileRounded
-              sx={{ fontSize: 17, color: "text.secondary", flexShrink: 0 }}
-            />
+          <FieldRow label={dict.filename}>
             <InputBase
               value={filename}
               onChange={(e) => {
@@ -195,77 +178,101 @@ export function NewTaskDialog({
                 setFilename(e.target.value);
               }}
               sx={{
-                flex: 1,
-                bgcolor: "transparent",
-                fontSize: 13,
-                "& input": { p: 0 },
+                width: "100%",
+                height: 34,
+                px: 1.25,
+                borderRadius: "7px",
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.default",
               }}
             />
-          </Box>
+          </FieldRow>
 
-          {/* Save directory */}
-          <Box
-            onClick={() => void handleBrowse()}
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              height: 40,
-              px: 1.5,
-              gap: 1.25,
-              borderRadius: "11px",
-              bgcolor: fieldBg,
-              cursor: "pointer",
-              transition: "background-color 140ms ease",
-              "&:hover": {
-                bgcolor:
-                  theme.palette.mode === "dark"
-                    ? "rgba(255,255,255,0.1)"
-                    : "rgba(0,0,0,0.07)",
-              },
-            }}
-          >
-            <FolderOpenRounded
-              sx={{ fontSize: 17, color: "text.secondary", flexShrink: 0 }}
-            />
-            <Typography
-              noWrap
-              title={saveDir}
-              sx={{ flex: 1, fontSize: 12.5, color: "text.secondary" }}
-            >
-              {saveDir}
-            </Typography>
-          </Box>
+          <FieldRow label={dict.saveTo}>
+            <Box sx={{ display: "flex", gap: 0.75, width: "100%" }}>
+              <InputBase
+                value={saveDir}
+                onChange={(e) => setSaveDir(e.target.value)}
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 34,
+                  px: 1.25,
+                  borderRadius: "7px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.default",
+                  fontSize: 12,
+                }}
+              />
+              <IconButton
+                aria-label={dict.browse}
+                onClick={() => void handleBrowse()}
+                sx={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: "7px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  color: "text.secondary",
+                }}
+              >
+                <FolderOpenRounded sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Box>
+          </FieldRow>
 
           {error && (
-            <Typography sx={{ fontSize: 12, color: "error.main", px: 0.5 }}>
+            <Typography sx={{ fontSize: 12, color: "error.main" }}>
               {error}
             </Typography>
           )}
-
-          <Box sx={{ display: "flex", justifyContent: "flex-end", pt: 0.5 }}>
-            <Button
-              type="submit"
-              variant="contained"
-              disabled={!valid || submitting}
-              aria-label={dict.download}
-              sx={{
-                minWidth: 52,
-                height: 36,
-                borderRadius: "999px",
-                px: 2.25,
-                boxShadow: "none",
-                "&:hover": { boxShadow: "none", filter: "brightness(1.06)" },
-              }}
-            >
-              {submitting ? (
-                <CircularProgress size={16} sx={{ color: "#FFFFFF" }} />
-              ) : (
-                <DownloadRounded sx={{ fontSize: 20 }} />
-              )}
-            </Button>
-          </Box>
         </Stack>
+
+        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 2.25 }}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={onClose}
+            sx={{ height: 32, px: 1.75, fontSize: 12.5 }}
+          >
+            {dict.cancel}
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            size="small"
+            disabled={!valid || submitting}
+            sx={{ height: 32, px: 2, fontSize: 12.5 }}
+          >
+            {submitting ? (
+              <CircularProgress size={14} sx={{ color: "#FFFFFF" }} />
+            ) : (
+              dict.startDownload
+            )}
+          </Button>
+        </Box>
       </Box>
     </Dialog>
+  );
+}
+
+function FieldRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+      <Typography
+        sx={{ fontSize: 11.5, fontWeight: 500, color: "text.secondary" }}
+      >
+        {label}
+      </Typography>
+      {children}
+    </Box>
   );
 }

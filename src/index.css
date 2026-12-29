@@ -37,5 +37,99 @@ body,
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 134, 0.45);
+  background: rgba(128, 128, 134, 0.46);
+}
+
+/* Smooth capture window & progress animations */
+@keyframes carbon-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes carbon-fade-slide {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes carbon-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes carbon-cell-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes carbon-cell-wave {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+
+@keyframes carbon-check-draw {
+  from {
+    stroke-dashoffset: 28;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.anim-enter {
+  animation: carbon-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-fade-slide {
+  animation: carbon-fade-slide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-shimmer {
+  background-image: linear-gradient(
+    110deg,
+    transparent 25%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 75%
+  );
+  background-size: 200% 100%;
+  animation: carbon-shimmer 1.6s linear infinite;
+}
+
+.anim-cell-pulse {
+  animation: carbon-cell-pulse 1.3s ease-in-out infinite;
+}
+
+.anim-cell-wave {
+  animation: carbon-cell-wave 1.35s ease-in-out infinite;
+}
+
+.anim-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: carbon-check-draw 360ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
 }

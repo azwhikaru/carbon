@@ -5,6 +5,8 @@ export type TaskStatus =
   | "completed"
   | "error";
 
+export type ProgressStyle = "bar" | "grid";
+
 export interface SegmentState {
   id: number;
   start: number;
@@ -65,6 +67,7 @@ export interface AppSettings {
   confirmBrowserDownloads: boolean;
   theme: "system" | "light" | "dark";
   language: "auto" | "zh" | "en";
+  progressStyle: ProgressStyle;
 }
 
 export interface ProgressTick {
