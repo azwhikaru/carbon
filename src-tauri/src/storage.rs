@@ -95,6 +95,9 @@ impl Storage {
         }
         settings.max_retries = settings.max_retries.min(10);
         settings.timeout_secs = settings.timeout_secs.clamp(5, 120);
+        if !matches!(settings.update_channel.as_str(), "stable" | "rolling") {
+            settings.update_channel = "stable".to_string();
+        }
         if settings.download_dir.trim().is_empty() {
             settings.download_dir = default_download_dir().to_string_lossy().to_string();
         }

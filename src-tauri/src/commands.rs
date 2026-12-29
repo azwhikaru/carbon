@@ -422,12 +422,127 @@ fn pick_platform_asset_url(assets: Option<&[serde_json::Value]>) -> Option<Strin
     None
 }
 
+pub fn extract_rolling_sha(target_commitish: Option<&str>, body: Option<&str>) -> Option<String> {
+    let is_hex_sha = |s: &str| {
+        (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    if let Some(tc) = target_commitish.map(str::trim) {
+        if is_hex_sha(tc) {
+            return Some(tc[..7].to_ascii_lowercase());
+        }
+    }
+    if let Some(text) = body {
+        let mut rest = text;
+        while let Some(open) = rest.find('(') {
+            let after = &rest[open + 1..];
+            if let Some(close) = after.find(')') {
+                let candidate = after[..close].trim();
+                if is_hex_sha(candidate) {
+                    return Some(candidate[..7].to_ascii_lowercase());
+                }
+                rest = &after[close + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
-pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+pub async fn check_for_updates(
+    state: State<'_, AppState>,
+    channel: Option<String>,
+) -> Result<UpdateInfo, String> {
     const CURRENT: &str = env!("CARGO_PKG_VERSION");
+    const BUILD_SHA: &str = env!("CARBON_BUILD_SHA");
     const RELEASES_PAGE: &str = "https://github.com/azwhikaru/carbon/releases";
+    let settings = state.engine.get_settings().await;
+    let effective_channel = match channel.as_deref().map(str::trim) {
+        Some("rolling") => "rolling",
+        Some("stable") => "stable",
+        _ => {
+            if settings.update_channel == "rolling" {
+                "rolling"
+            } else {
+                "stable"
+            }
+        }
+    };
     let client = state.engine.http_client().await;
     let ua = format!("Carbon/{CURRENT}");
+
+    if effective_channel == "rolling" {
+        let resp = client
+            .get("https://api.github.com/repos/azwhikaru/carbon/releases/tags/rolling")
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", &ua)
+            .send()
+            .await
+            .map_err(|e| format!("Network error: {e}"))?;
+
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(UpdateInfo {
+                current_version: CURRENT.to_string(),
+                latest_version: "rolling".to_string(),
+                has_update: false,
+                tag_name: "rolling".to_string(),
+                release_url: RELEASES_PAGE.to_string(),
+                download_url: None,
+                published_at: None,
+                prerelease: true,
+                channel: "rolling".to_string(),
+                build_sha: BUILD_SHA.to_string(),
+            });
+        }
+        if !resp.status().is_success() {
+            return Err(format!("GitHub API HTTP {}", resp.status().as_u16()));
+        }
+
+        let rel: serde_json::Value = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Network error: {e}"))
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| format!("Parse error: {e}")))?;
+
+        let remote_sha = extract_rolling_sha(
+            rel.get("target_commitish").and_then(|v| v.as_str()),
+            rel.get("body").and_then(|v| v.as_str()),
+        );
+        let has_update = match &remote_sha {
+            Some(r) if !BUILD_SHA.is_empty() => !r.eq_ignore_ascii_case(BUILD_SHA),
+            Some(_) => true,
+            None => false,
+        };
+        let latest_version = remote_sha
+            .as_deref()
+            .map(|s| format!("rolling-{s}"))
+            .unwrap_or_else(|| "rolling".to_string());
+        let release_url = rel
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or(RELEASES_PAGE)
+            .to_string();
+        let published_at = rel
+            .get("published_at")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let download_url =
+            pick_platform_asset_url(rel.get("assets").and_then(|v| v.as_array()).map(Vec::as_slice));
+
+        return Ok(UpdateInfo {
+            current_version: CURRENT.to_string(),
+            latest_version,
+            has_update,
+            tag_name: "rolling".to_string(),
+            release_url,
+            download_url,
+            published_at,
+            prerelease: true,
+            channel: "rolling".to_string(),
+            build_sha: BUILD_SHA.to_string(),
+        });
+    }
 
     let latest_resp = client
         .get("https://api.github.com/repos/azwhikaru/carbon/releases/latest")
@@ -461,7 +576,8 @@ pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo,
             list.into_iter().find(|r| {
                 let tag = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
                 let draft = r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
-                !draft && !tag.eq_ignore_ascii_case("rolling") && !tag.is_empty()
+                let pre = r.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false);
+                !draft && !pre && !tag.eq_ignore_ascii_case("rolling") && !tag.is_empty()
             })
         } else {
             return Err(format!("GitHub API HTTP {}", list_resp.status().as_u16()));
@@ -480,6 +596,8 @@ pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo,
             download_url: None,
             published_at: None,
             prerelease: false,
+            channel: "stable".to_string(),
+            build_sha: BUILD_SHA.to_string(),
         });
     };
 
@@ -515,6 +633,8 @@ pub async fn check_for_updates(state: State<'_, AppState>) -> Result<UpdateInfo,
         download_url,
         published_at,
         prerelease,
+        channel: "stable".to_string(),
+        build_sha: BUILD_SHA.to_string(),
     })
 }
 

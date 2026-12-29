@@ -1048,6 +1048,26 @@ fn update_version_comparison_handles_semver_and_prerelease() {
 }
 
 #[test]
+fn rolling_sha_extraction_from_commitish_and_body() {
+    use crate::commands::extract_rolling_sha;
+
+    assert_eq!(
+        extract_rolling_sha(Some("04B976C1234567890abcdef1234567890abcdef"), None).as_deref(),
+        Some("04b976c")
+    );
+    assert_eq!(
+        extract_rolling_sha(Some("04b976c"), None).as_deref(),
+        Some("04b976c")
+    );
+    assert_eq!(
+        extract_rolling_sha(Some("main"), Some("Rolling build from `main` (04b976c).")).as_deref(),
+        Some("04b976c")
+    );
+    assert_eq!(extract_rolling_sha(Some("main"), Some("no sha here")), None);
+    assert_eq!(extract_rolling_sha(None, None), None);
+}
+
+#[test]
 fn http_date_and_mime_filename_resolution() {
     use crate::engine::probe::{
         extension_from_mime, parse_http_date, resolve_filename_with_options,

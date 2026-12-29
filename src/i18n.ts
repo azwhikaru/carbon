@@ -141,6 +141,9 @@ const zh = {
   maxRetries: "失败重试",
   timeoutSecs: "连接超时",
   ignoreTlsErrors: "忽略证书错误",
+  updateChannel: "更新渠道",
+  channelStable: "正式版",
+  channelRolling: "滚动版",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -284,6 +287,9 @@ const en: Record<keyof typeof zh, string> = {
   maxRetries: "Retries",
   timeoutSecs: "Timeout",
   ignoreTlsErrors: "Ignore TLS Errors",
+  updateChannel: "Update Channel",
+  channelStable: "Stable",
+  channelRolling: "Rolling",
 };
 
 export type Dict = Record<keyof typeof zh, string>;

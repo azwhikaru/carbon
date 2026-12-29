@@ -32,6 +32,7 @@ import type {
   HeaderOverride,
   ProgressStyle,
   ProxyMode,
+  UpdateChannel,
   UpdateInfo,
   VerifyEffect,
 } from "../types";
@@ -109,7 +110,7 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
     setCheckingUpdate(true);
     setUpdateError(false);
     try {
-      const info = await api.checkForUpdates();
+      const info = await api.checkForUpdates(settings.updateChannel);
       setUpdateInfo(info);
     } catch {
       setUpdateError(true);
@@ -520,6 +521,21 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
               onChange={(v) => patch("keepServerTimestamp", v)}
             />
             <Divider />
+            <Row label={dict.updateChannel}>
+              <PillGroup
+                value={settings.updateChannel}
+                options={[
+                  { value: "stable" as UpdateChannel, label: dict.channelStable },
+                  { value: "rolling" as UpdateChannel, label: dict.channelRolling },
+                ]}
+                onChange={(v) => {
+                  setUpdateInfo(null);
+                  setUpdateError(false);
+                  patch("updateChannel", v);
+                }}
+              />
+            </Row>
+            <Divider />
             <Row label={dict.updates}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <Typography
@@ -543,7 +559,9 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                     }
                     sx={{ height: 26, px: 1.25, fontSize: 11.5 }}
                   >
-                    {`${dict.updateAvailable} v${updateInfo.latestVersion}`}
+                    {updateInfo.channel === "rolling"
+                      ? `${dict.updateAvailable} ${updateInfo.latestVersion}`
+                      : `${dict.updateAvailable} v${updateInfo.latestVersion}`}
                   </Button>
                 ) : updateInfo ? (
                   <Typography sx={{ fontSize: 11.5, color: "success.main" }}>

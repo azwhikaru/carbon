@@ -11,6 +11,7 @@ import type {
   ProbeResult,
   ProgressTick,
   RuntimeStatus,
+  UpdateChannel,
   UpdateInfo,
 } from "../types";
 
@@ -56,7 +57,8 @@ export const api = {
   revealTaskFile: (id: string) => invoke<void>("reveal_task_file", { id }),
   getRuntimeStatus: () => invoke<RuntimeStatus>("get_runtime_status"),
   hideToTray: () => invoke<void>("window_hide_to_tray"),
-  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+  checkForUpdates: (channel?: UpdateChannel) =>
+    invoke<UpdateInfo>("check_for_updates", { channel }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
   startDragTaskFile: (id: string) => invoke<void>("start_drag_task_file", { id }),
   pickFolder: async (defaultPath?: string): Promise<string | null> => {

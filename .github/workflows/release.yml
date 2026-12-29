@@ -33,6 +33,8 @@ jobs:
       - name: Create or reuse draft release
         id: release
         uses: actions/github-script@v7
+        env:
+          IS_PRERELEASE: ${{ inputs.prerelease }}
         with:
           script: |
             const fs = require("node:fs");
@@ -42,6 +44,7 @@ jobs:
             const tagName = isTagPush
               ? context.ref.replace("refs/tags/", "")
               : inputTag || `v${pkg.version}`;
+            const isPrerelease = process.env.IS_PRERELEASE === "true";
 
             const { owner, repo } = context.repo;
             const releases = await github.rest.repos.listReleases({
@@ -59,10 +62,19 @@ jobs:
                 target_commitish: context.sha,
                 name: `Carbon ${tagName}`,
                 draft: true,
-                prerelease: Boolean(context.payload.inputs?.prerelease),
+                prerelease: isPrerelease,
                 generate_release_notes: true,
               });
               target = created.data;
+            } else {
+              const updated = await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: target.id,
+                target_commitish: context.sha,
+                prerelease: isPrerelease,
+              });
+              target = updated.data;
             }
 
             core.setOutput("release_id", String(target.id));
@@ -234,12 +246,15 @@ jobs:
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
         with:
           script: |
             const { owner, repo } = context.repo;
+            const isPrerelease = process.env.IS_PRERELEASE === "true";
             await github.rest.repos.updateRelease({
               owner,
               repo,
               release_id: Number(process.env.RELEASE_ID),
               draft: false,
+              prerelease: isPrerelease,
             });

@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   maxRetries: 3,
   timeoutSecs: 20,
   ignoreTlsErrors: false,
+  updateChannel: "stable",
 };
 
 function parseRoute() {

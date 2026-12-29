@@ -9,6 +9,7 @@ export type ProgressStyle = "bar" | "grid";
 export type ProxyMode = "system" | "none" | "custom";
 export type VerifyEffect = "wave" | "confetti" | "none";
 export type FileConflictPolicy = "rename" | "overwrite" | "skip";
+export type UpdateChannel = "stable" | "rolling";
 export type CategoryMethod = "extension" | "mime" | "signature";
 export type HashAlgorithm =
   | "crc32"
@@ -103,6 +104,8 @@ export interface UpdateInfo {
   downloadUrl: string | null;
   publishedAt: string | null;
   prerelease: boolean;
+  channel: UpdateChannel;
+  buildSha: string;
 }
 
 export interface AddTaskRequest {
@@ -157,6 +160,7 @@ export interface AppSettings {
   maxRetries: number;
   timeoutSecs: number;
   ignoreTlsErrors: boolean;
+  updateChannel: UpdateChannel;
 }
 
 export interface ProgressTick {

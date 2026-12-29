@@ -549,6 +549,9 @@ impl DownloadEngine {
         }
         next.max_retries = next.max_retries.min(10);
         next.timeout_secs = next.timeout_secs.clamp(5, 120);
+        if !matches!(next.update_channel.as_str(), "stable" | "rolling") {
+            next.update_channel = "stable".to_string();
+        }
         if next.download_dir.trim().is_empty() {
             next.download_dir = crate::storage::default_download_dir()
                 .to_string_lossy()

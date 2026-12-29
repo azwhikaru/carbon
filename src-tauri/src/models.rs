@@ -112,6 +112,8 @@ pub struct UpdateInfo {
     pub download_url: Option<String>,
     pub published_at: Option<String>,
     pub prerelease: bool,
+    pub channel: String,
+    pub build_sha: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +236,10 @@ fn default_timeout_secs() -> u64 {
     20
 }
 
+fn default_update_channel() -> String {
+    "stable".to_string()
+}
+
 fn default_category_priority() -> Vec<String> {
     vec![
         "extension".to_string(),
@@ -301,6 +307,8 @@ pub struct AppSettings {
     pub timeout_secs: u64,
     #[serde(default)]
     pub ignore_tls_errors: bool,
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
 }
 
 impl Default for AppSettings {
@@ -341,6 +349,7 @@ impl Default for AppSettings {
             max_retries: default_max_retries(),
             timeout_secs: default_timeout_secs(),
             ignore_tls_errors: false,
+            update_channel: default_update_channel(),
         }
     }
 }
