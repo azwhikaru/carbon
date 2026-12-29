@@ -12,7 +12,6 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
   const success = isDark ? "#30D158" : "#22C55E";
   const error = isDark ? "#FF453A" : "#EF4444";
   const divider = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.065)";
-  const subtleFill = isDark ? "rgba(255,255,255,0.065)" : "rgba(0,0,0,0.04)";
 
   return createTheme({
     palette: {
@@ -179,7 +178,7 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
       MuiInputBase: {
         styleOverrides: {
           root: {
-            backgroundColor: subtleFill,
+            backgroundColor: "transparent",
             borderRadius: 7,
             fontSize: 12.5,
           },

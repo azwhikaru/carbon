@@ -875,6 +875,8 @@ export function CaptureWindow({
                       inputProps={{ spellCheck: false }}
                       sx={{
                         width: "100%",
+                        bgcolor: "transparent",
+                        borderRadius: 0,
                         fontSize: 12,
                         lineHeight: "20px",
                         fontFamily: "ui-monospace, Consolas, monospace",
@@ -887,6 +889,9 @@ export function CaptureWindow({
                               : "text.primary",
                         caretColor: wavePlaying ? "transparent" : undefined,
                         "& input": { p: 0, lineHeight: "20px" },
+                        "& input::placeholder": {
+                          fontFamily: theme.typography.fontFamily,
+                        },
                       }}
                     />
                     {wavePlaying && (
