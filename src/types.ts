@@ -6,6 +6,13 @@ export type TaskStatus =
   | "error";
 
 export type ProgressStyle = "bar" | "grid";
+export type ProxyMode = "system" | "none" | "custom";
+
+export interface CategoryRule {
+  id: string;
+  folder: string;
+  extensions: string[];
+}
 
 export interface SegmentState {
   id: number;
@@ -68,6 +75,12 @@ export interface AppSettings {
   theme: "system" | "light" | "dark";
   language: "auto" | "zh" | "en";
   progressStyle: ProgressStyle;
+  proxyMode: ProxyMode;
+  proxyUrl: string;
+  proxyUsername: string;
+  proxyPassword: string;
+  organizeByCategory: boolean;
+  categoryRules: CategoryRule[];
 }
 
 export interface ProgressTick {
@@ -93,3 +106,4 @@ export interface BridgeConfirmPayload {
 }
 
 export type FilterTab = "all" | "active" | "completed";
+export type NavView = FilterTab | "settings";

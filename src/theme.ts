@@ -3,15 +3,16 @@ import { createTheme, styled, Switch, type Theme } from "@mui/material";
 export function createCarbonTheme(mode: "light" | "dark"): Theme {
   const isDark = mode === "dark";
 
-  const bgDefault = isDark ? "#1C1C1E" : "#F5F5F7";
-  const bgPaper = isDark ? "#2C2C2E" : "#FFFFFF";
-  const textPrimary = isDark ? "#F5F5F7" : "#1D1D1F";
-  const textSecondary = isDark ? "#98989D" : "#6E6E73";
+  // Calm Apple/Linear two-surface palette: soft muted sidebar + pure main canvas
+  const bgDefault = isDark ? "#111113" : "#FFFFFF";
+  const bgPaper = isDark ? "#19191C" : "#F5F5F7";
+  const textPrimary = isDark ? "#F2F2F4" : "#18181B";
+  const textSecondary = isDark ? "#8E8E93" : "#71717A";
   const primary = isDark ? "#0A84FF" : "#007AFF";
-  const success = isDark ? "#30D158" : "#34C759";
-  const error = isDark ? "#FF453A" : "#FF3B30";
-  const divider = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.07)";
-  const subtleFill = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.045)";
+  const success = isDark ? "#30D158" : "#22C55E";
+  const error = isDark ? "#FF453A" : "#EF4444";
+  const divider = isDark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.065)";
+  const subtleFill = isDark ? "rgba(255,255,255,0.065)" : "rgba(0,0,0,0.04)";
 
   return createTheme({
     palette: {
@@ -36,8 +37,8 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
       },
       divider,
       action: {
-        hover: isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.04)",
-        selected: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.06)",
+        hover: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.035)",
+        selected: isDark ? "rgba(10,132,255,0.14)" : "rgba(0,122,255,0.075)",
       },
     },
     typography: {
@@ -50,7 +51,7 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
       },
     },
     shape: {
-      borderRadius: 8,
+      borderRadius: 7,
     },
     components: {
       MuiButtonBase: {
@@ -81,10 +82,10 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
             "&:hover": {
               borderColor: isDark
                 ? "rgba(255,255,255,0.18)"
-                : "rgba(0,0,0,0.18)",
+                : "rgba(0,0,0,0.16)",
               backgroundColor: isDark
-                ? "rgba(255,255,255,0.05)"
-                : "rgba(0,0,0,0.03)",
+                ? "rgba(255,255,255,0.04)"
+                : "rgba(0,0,0,0.025)",
             },
           },
         },
@@ -109,8 +110,8 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
             padding: "4px 8px",
             borderRadius: 6,
             backgroundColor: isDark
-              ? "rgba(44,44,46,0.95)"
-              : "rgba(29,29,31,0.92)",
+              ? "rgba(38,38,42,0.96)"
+              : "rgba(24,24,27,0.92)",
             color: "#FFFFFF",
             backdropFilter: "blur(12px)",
             boxShadow: "0 4px 12px rgba(0,0,0,0.18)",
@@ -122,17 +123,18 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
           paper: {
             borderRadius: 12,
             backgroundImage: "none",
+            backgroundColor: bgDefault,
             border: `1px solid ${divider}`,
             boxShadow: isDark
-              ? "0 20px 52px rgba(0,0,0,0.58), 0 2px 8px rgba(0,0,0,0.32)"
-              : "0 20px 52px rgba(0,0,0,0.14), 0 2px 8px rgba(0,0,0,0.06)",
+              ? "0 20px 56px rgba(0,0,0,0.6), 0 2px 8px rgba(0,0,0,0.35)"
+              : "0 20px 56px rgba(0,0,0,0.14), 0 2px 8px rgba(0,0,0,0.06)",
           },
         },
       },
       MuiBackdrop: {
         styleOverrides: {
           root: {
-            backgroundColor: isDark ? "rgba(0,0,0,0.44)" : "rgba(0,0,0,0.18)",
+            backgroundColor: isDark ? "rgba(0,0,0,0.48)" : "rgba(0,0,0,0.16)",
             backdropFilter: "blur(4px)",
           },
         },
@@ -143,13 +145,13 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
             borderRadius: 10,
             backgroundImage: "none",
             backgroundColor: isDark
-              ? "rgba(44,44,46,0.94)"
-              : "rgba(255,255,255,0.94)",
+              ? "rgba(34,34,38,0.95)"
+              : "rgba(255,255,255,0.95)",
             backdropFilter: "blur(18px)",
             border: `1px solid ${divider}`,
             boxShadow: isDark
-              ? "0 10px 28px rgba(0,0,0,0.48)"
-              : "0 10px 28px rgba(0,0,0,0.12)",
+              ? "0 12px 32px rgba(0,0,0,0.52)"
+              : "0 12px 32px rgba(0,0,0,0.11)",
             padding: 4,
           },
           list: {
@@ -184,15 +186,15 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
 export const AppleSwitch = styled(Switch)(({ theme }) => {
   const isDark = theme.palette.mode === "dark";
   return {
-    width: 36,
-    height: 20,
+    width: 34,
+    height: 19,
     padding: 0,
     "& .MuiSwitch-switchBase": {
       padding: 0,
       margin: 2,
-      transitionDuration: "160ms",
+      transitionDuration: "150ms",
       "&.Mui-checked": {
-        transform: "translateX(16px)",
+        transform: "translateX(15px)",
         color: "#fff",
         "& + .MuiSwitch-track": {
           backgroundColor: theme.palette.success.main,
@@ -203,19 +205,19 @@ export const AppleSwitch = styled(Switch)(({ theme }) => {
     },
     "& .MuiSwitch-thumb": {
       boxSizing: "border-box",
-      width: 16,
-      height: 16,
+      width: 15,
+      height: 15,
       backgroundColor: "#FFFFFF",
-      boxShadow: "0 1px 2px rgba(0,0,0,0.22)",
+      boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
     },
     "& .MuiSwitch-track": {
       borderRadius: 10,
       backgroundColor: isDark
         ? "rgba(255,255,255,0.16)"
-        : "rgba(120,120,128,0.22)",
+        : "rgba(113,113,122,0.24)",
       opacity: 1,
       transition: theme.transitions.create(["background-color"], {
-        duration: 160,
+        duration: 150,
       }),
     },
   };
@@ -223,6 +225,6 @@ export const AppleSwitch = styled(Switch)(({ theme }) => {
 
 export function subtleTrackBg(theme: Theme): string {
   return theme.palette.mode === "dark"
-    ? "rgba(255,255,255,0.08)"
-    : "rgba(0,0,0,0.055)";
+    ? "rgba(255,255,255,0.07)"
+    : "rgba(0,0,0,0.045)";
 }

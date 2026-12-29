@@ -88,34 +88,30 @@ export function DownloadRow({
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       sx={{
+        position: "relative",
         display: "flex",
         alignItems: "center",
-        height: 58,
+        height: 62,
         gap: 1.5,
-        px: 1.5,
-        py: 1,
-        borderRadius: "10px",
-        bgcolor: "background.paper",
-        border: "1px solid",
-        borderColor: selected
-          ? isDark
-            ? "rgba(10,132,255,0.48)"
-            : "rgba(0,122,255,0.38)"
-          : "divider",
+        px: 2.5,
         cursor: "default",
-        transition: "border-color 120ms ease, background-color 120ms ease",
+        bgcolor: selected ? "action.selected" : "transparent",
+        transition: "background-color 110ms ease",
         "&:hover": {
-          borderColor: selected
-            ? isDark
-              ? "rgba(10,132,255,0.58)"
-              : "rgba(0,122,255,0.46)"
-            : isDark
-              ? "rgba(255,255,255,0.14)"
-              : "rgba(0,0,0,0.12)",
+          bgcolor: selected ? "action.selected" : "action.hover",
+        },
+        "&::after": {
+          content: '""',
+          position: "absolute",
+          left: 68,
+          right: 20,
+          bottom: 0,
+          height: "1px",
+          bgcolor: "divider",
         },
         "& .row-actions": {
           opacity: alwaysShowActions ? 1 : 0,
-          transition: "opacity 120ms ease",
+          transition: "opacity 110ms ease",
         },
         "&:hover .row-actions, &:focus-within .row-actions": {
           opacity: 1,
@@ -135,7 +131,7 @@ export function DownloadRow({
           flexDirection: "column",
           flex: 1,
           minWidth: 0,
-          gap: 0.65,
+          gap: 0.7,
         }}
       >
         <Box
@@ -143,7 +139,7 @@ export function DownloadRow({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 1.5,
+            gap: 2,
           }}
         >
           <Typography
@@ -197,7 +193,7 @@ export function DownloadRow({
                 flexShrink: 0,
                 fontSize: 11,
                 color: "text.secondary",
-                minWidth: hasTotal ? 108 : 54,
+                minWidth: hasTotal ? 112 : 56,
                 textAlign: "right",
               }}
             >
@@ -288,7 +284,7 @@ export function DownloadRow({
                 color: "error.main",
                 bgcolor: isDark
                   ? "rgba(255,69,58,0.14)"
-                  : "rgba(255,59,48,0.08)",
+                  : "rgba(239,68,68,0.08)",
               },
             }}
           >

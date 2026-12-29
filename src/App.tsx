@@ -1,11 +1,11 @@
 import { Box, CssBaseline, ThemeProvider } from "@mui/material";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptureWindow } from "./components/CaptureWindow";
 import { DownloadList } from "./components/DownloadList";
+import { HeaderBar } from "./components/HeaderBar";
 import { NewTaskDialog } from "./components/NewTaskDialog";
-import { SettingsDialog } from "./components/SettingsDialog";
-import { StatusBar } from "./components/StatusBar";
-import { Toolbar } from "./components/Toolbar";
+import { SettingsView } from "./components/SettingsView";
+import { Sidebar } from "./components/Sidebar";
 import { getDict, resolveLang } from "./i18n";
 import {
   api,
@@ -20,7 +20,7 @@ import type {
   AddTaskRequest,
   AppSettings,
   DownloadTask,
-  FilterTab,
+  NavView,
 } from "./types";
 
 const QUICK_LIMITS = [
@@ -48,6 +48,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
   language: "auto",
   progressStyle: "bar",
+  proxyMode: "system",
+  proxyUrl: "",
+  proxyUsername: "",
+  proxyPassword: "",
+  organizeByCategory: true,
+  categoryRules: [],
 };
 
 function parseRoute() {
@@ -62,6 +68,7 @@ function parseRoute() {
 
 export default function App() {
   const route = useMemo(() => parseRoute(), []);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -71,12 +78,10 @@ export default function App() {
     window.matchMedia("(prefers-color-scheme: dark)").matches
   );
 
-  const [tab, setTab] = useState<FilterTab>("all");
+  const [view, setView] = useState<NavView>("all");
   const [search, setSearch] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newDialog, setNewDialog] = useState<NewDialogState | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const dict = useMemo(
     () => getDict(resolveLang(settings.language)),
@@ -90,7 +95,6 @@ export default function App() {
     return () => mq.removeEventListener("change", listener);
   }, []);
 
-  // Load settings & subscribe to live broadcasts across all windows
   useEffect(() => {
     api
       .getSettings()
@@ -99,9 +103,7 @@ export default function App() {
 
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    onSettingsUpdated((next) => {
-      setSettings(next);
-    })
+    onSettingsUpdated((next) => setSettings(next))
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
@@ -213,35 +215,38 @@ export default function App() {
     };
   }, [route.isCapture, refreshTasks, refreshStatus]);
 
-  const { downloadingCount, pausedCount, completedCount, totalSpeed } =
-    useMemo(() => {
-      let dl = 0;
-      let paused = 0;
-      let completed = 0;
-      let speed = 0;
-      for (const t of tasks) {
-        if (t.status === "completed") {
-          completed++;
-        } else if (t.status === "downloading" || t.status === "queued") {
+  const { counts, downloadingCount, pausedCount, totalSpeed } = useMemo(() => {
+    let active = 0;
+    let dl = 0;
+    let paused = 0;
+    let completed = 0;
+    let speed = 0;
+    for (const t of tasks) {
+      if (t.status === "completed") {
+        completed++;
+      } else {
+        active++;
+        if (t.status === "downloading" || t.status === "queued") {
           dl++;
           speed += t.speed || 0;
         } else if (t.status === "paused") {
           paused++;
         }
       }
-      return {
-        downloadingCount: dl,
-        pausedCount: paused,
-        completedCount: completed,
-        totalSpeed: speed,
-      };
-    }, [tasks]);
+    }
+    return {
+      counts: { all: tasks.length, active, completed },
+      downloadingCount: dl,
+      pausedCount: paused,
+      totalSpeed: speed,
+    };
+  }, [tasks]);
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tasks.filter((t) => {
-      if (tab === "active" && t.status === "completed") return false;
-      if (tab === "completed" && t.status !== "completed") return false;
+      if (view === "active" && t.status === "completed") return false;
+      if (view === "completed" && t.status !== "completed") return false;
       if (
         q &&
         !t.filename.toLowerCase().includes(q) &&
@@ -251,7 +256,7 @@ export default function App() {
       }
       return true;
     });
-  }, [tasks, tab, search]);
+  }, [tasks, view, search]);
 
   useEffect(() => {
     if (route.isCapture) return;
@@ -269,11 +274,8 @@ export default function App() {
 
       if (e.key === "Escape") {
         if (newDialog) setNewDialog(null);
-        else if (settingsOpen) setSettingsOpen(false);
-        else if (searchOpen) {
-          setSearch("");
-          setSearchOpen(false);
-        }
+        else if (view === "settings") setView("all");
+        else if (search) setSearch("");
         return;
       }
 
@@ -285,17 +287,18 @@ export default function App() {
 
       if (mod && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setSearchOpen(true);
+        if (view === "settings") setView("all");
+        window.setTimeout(() => searchRef.current?.focus(), 0);
         return;
       }
 
       if (mod && e.key === ",") {
         e.preventDefault();
-        setSettingsOpen(true);
+        setView((v) => (v === "settings" ? "all" : "settings"));
         return;
       }
 
-      if (inInput || newDialog || settingsOpen) return;
+      if (inInput || newDialog || view === "settings") return;
 
       if (mod && e.key.toLowerCase() === "v") {
         navigator.clipboard
@@ -341,7 +344,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [route.isCapture, filteredTasks, selectedId, newDialog, settingsOpen, searchOpen]);
+  }, [route.isCapture, filteredTasks, selectedId, newDialog, view, search]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -359,15 +362,18 @@ export default function App() {
   const handleAddDownload = async (req: AddTaskRequest) => {
     await api.addDownload(req);
     await refreshTasks();
+    if (view === "settings") setView("all");
   };
 
-  const handleSettingsChange = async (next: AppSettings) => {
-    setSettings(next);
+  const handleSettingsChange = async (
+    next: AppSettings
+  ): Promise<string | null> => {
     try {
       const saved = await api.updateSettings(next);
       setSettings(saved);
-    } catch {
-      // ignore
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
     }
   };
 
@@ -393,57 +399,77 @@ export default function App() {
           onDrop={handleDrop}
           sx={{
             display: "flex",
-            flexDirection: "column",
             height: "100vh",
             width: "100vw",
             overflow: "hidden",
             bgcolor: "background.default",
           }}
         >
-          <Toolbar
+          <Sidebar
             platform={platform}
-            tab={tab}
-            onTabChange={setTab}
-            activeCount={downloadingCount}
-            search={search}
-            searchOpen={searchOpen}
-            onSearchOpen={setSearchOpen}
-            onSearchChange={setSearch}
-            onOpenNew={() => setNewDialog({})}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onHide={() => void api.hideToTray()}
-            dict={dict}
-          />
-
-          <DownloadList
-            tasks={filteredTasks}
-            progressStyle={settings.progressStyle}
-            selectedId={selectedId}
-            dict={dict}
-            onSelect={setSelectedId}
-            onOpenNew={() => setNewDialog({})}
-            onPause={(id) => void api.pauseDownload(id)}
-            onResume={(id) => void api.resumeDownload(id)}
-            onRetry={(id) => void api.retryDownload(id)}
-            onOpen={(id) => void api.openTaskFile(id)}
-            onReveal={(id) => void api.revealTaskFile(id)}
-            onPopOut={(id) => void api.openTaskWindow(id)}
-            onDelete={(id, deleteFile) => void api.deleteDownload(id, deleteFile)}
-          />
-
-          <StatusBar
+            view={view}
+            onViewChange={setView}
+            counts={counts}
             totalSpeed={totalSpeed}
-            activeCount={downloadingCount}
-            pausedCount={pausedCount}
-            completedCount={completedCount}
+            downloadingCount={downloadingCount}
             speedLimitBps={settings.speedLimitBps}
             browserConnected={browserConnected}
-            dict={dict}
-            onPauseAll={() => void api.pauseAll()}
-            onResumeAll={() => void api.resumeAll()}
-            onClearCompleted={() => void api.clearCompleted()}
             onCycleSpeedLimit={() => void handleCycleSpeedLimit()}
+            dict={dict}
           />
+
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              flex: 1,
+              minWidth: 0,
+              bgcolor: "background.default",
+            }}
+          >
+            <HeaderBar
+              platform={platform}
+              view={view}
+              search={search}
+              searchRef={searchRef}
+              onSearchChange={setSearch}
+              downloadingCount={downloadingCount}
+              pausedCount={pausedCount}
+              completedCount={counts.completed}
+              onPauseAll={() => void api.pauseAll()}
+              onResumeAll={() => void api.resumeAll()}
+              onClearCompleted={() => void api.clearCompleted()}
+              onOpenNew={() => setNewDialog({})}
+              onHide={() => void api.hideToTray()}
+              dict={dict}
+            />
+
+            {view === "settings" ? (
+              <SettingsView
+                settings={settings}
+                dict={dict}
+                onChange={handleSettingsChange}
+              />
+            ) : (
+              <DownloadList
+                tasks={filteredTasks}
+                progressStyle={settings.progressStyle}
+                selectedId={selectedId}
+                dict={dict}
+                onSelect={setSelectedId}
+                onOpenNew={() => setNewDialog({})}
+                onPause={(id) => void api.pauseDownload(id)}
+                onResume={(id) => void api.resumeDownload(id)}
+                onRetry={(id) => void api.retryDownload(id)}
+                onOpen={(id) => void api.openTaskFile(id)}
+                onReveal={(id) => void api.revealTaskFile(id)}
+                onPopOut={(id) => void api.openTaskWindow(id)}
+                onDelete={(id, deleteFile) =>
+                  void api.deleteDownload(id, deleteFile)
+                }
+              />
+            )}
+          </Box>
 
           {newDialog && (
             <NewTaskDialog
@@ -454,15 +480,6 @@ export default function App() {
               dict={dict}
               onClose={() => setNewDialog(null)}
               onSubmit={handleAddDownload}
-            />
-          )}
-
-          {settingsOpen && (
-            <SettingsDialog
-              settings={settings}
-              dict={dict}
-              onClose={() => setSettingsOpen(false)}
-              onChange={handleSettingsChange}
             />
           )}
         </Box>

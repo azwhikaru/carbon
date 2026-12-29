@@ -14,7 +14,6 @@ import {
   ListItemText,
   Menu,
   MenuItem,
-  Stack,
   Typography,
 } from "@mui/material";
 import { useState } from "react";
@@ -87,8 +86,8 @@ export function DownloadList({
           gap: 1.5,
         }}
       >
-        <Box sx={{ opacity: 0.22 }}>
-          <CarbonLogo size={32} />
+        <Box sx={{ opacity: 0.2 }}>
+          <CarbonLogo size={30} />
         </Box>
         <Typography sx={{ fontSize: 12.5, color: "text.secondary" }}>
           {dict.noDownloads}
@@ -97,14 +96,13 @@ export function DownloadList({
           variant="outlined"
           size="small"
           onClick={onOpenNew}
-          startIcon={<AddRounded sx={{ fontSize: "16px !important" }} />}
+          startIcon={<AddRounded sx={{ fontSize: "15px !important" }} />}
           sx={{
-            height: 30,
-            px: 1.75,
+            height: 29,
+            px: 1.5,
             fontSize: 12,
             borderRadius: "7px",
-            bgcolor: "background.paper",
-            "& .MuiButton-startIcon": { mr: 0.5, ml: -0.25 },
+            "& .MuiButton-startIcon": { mr: 0.4, ml: -0.2 },
           }}
         >
           {dict.newDownload}
@@ -122,32 +120,28 @@ export function DownloadList({
       sx={{
         flex: 1,
         overflowY: "auto",
-        px: 1.5,
-        py: 1,
       }}
     >
-      <Stack spacing={0.6}>
-        {tasks.map((task) => (
-          <DownloadRow
-            key={task.id}
-            task={task}
-            progressStyle={progressStyle}
-            selected={selectedId === task.id}
-            dict={dict}
-            onSelect={() => onSelect(task.id)}
-            onDoubleClick={() => {
-              if (task.status === "completed") onOpen(task.id);
-              else onPopOut(task.id);
-            }}
-            onContextMenu={(e) => handleContextMenu(task, e)}
-            onPause={() => onPause(task.id)}
-            onResume={() => onResume(task.id)}
-            onRetry={() => onRetry(task.id)}
-            onReveal={() => onReveal(task.id)}
-            onRemove={() => onDelete(task.id, false)}
-          />
-        ))}
-      </Stack>
+      {tasks.map((task) => (
+        <DownloadRow
+          key={task.id}
+          task={task}
+          progressStyle={progressStyle}
+          selected={selectedId === task.id}
+          dict={dict}
+          onSelect={() => onSelect(task.id)}
+          onDoubleClick={() => {
+            if (task.status === "completed") onOpen(task.id);
+            else onPopOut(task.id);
+          }}
+          onContextMenu={(e) => handleContextMenu(task, e)}
+          onPause={() => onPause(task.id)}
+          onResume={() => onResume(task.id)}
+          onRetry={() => onRetry(task.id)}
+          onReveal={() => onReveal(task.id)}
+          onRemove={() => onDelete(task.id, false)}
+        />
+      ))}
 
       <Menu
         open={menu !== null}
