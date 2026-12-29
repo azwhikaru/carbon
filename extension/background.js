@@ -197,6 +197,14 @@ chrome.webRequest.onResponseStarted.addListener(
       referrer,
       kind: isManifest ? "hls" : "media",
     });
+
+    chrome.tabs.sendMessage(
+      details.tabId,
+      { type: "mediaSniffed", count: map.size },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
   },
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
@@ -293,9 +301,18 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   return true;
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "refresh") {
     void refreshBadge().then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg?.type === "getSelfTabMedia") {
+    const tabId = sender.tab?.id;
+    const items =
+      typeof tabId === "number" && tabMedia.has(tabId)
+        ? Array.from(tabMedia.get(tabId).values())
+        : [];
+    sendResponse({ items });
     return true;
   }
   if (msg?.type === "getTabMedia") {
