@@ -24,6 +24,8 @@ export const api = {
     invoke<ProbeResult>("probe_url", { url, headers }),
   addDownload: (req: AddTaskRequest) =>
     invoke<DownloadTask>("add_download", { req }),
+  updateAndStartTask: (id: string, filename?: string, saveDir?: string) =>
+    invoke<DownloadTask>("update_and_start_task", { id, filename, saveDir }),
   pauseDownload: (id: string) => invoke<void>("pause_download", { id }),
   resumeDownload: (id: string) => invoke<void>("resume_download", { id }),
   retryDownload: (id: string) => invoke<void>("retry_download", { id }),

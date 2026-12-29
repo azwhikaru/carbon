@@ -4,9 +4,7 @@ import RemoveRounded from "@mui/icons-material/RemoveRounded";
 import {
   Box,
   Button,
-  Checkbox,
   CircularProgress,
-  FormControlLabel,
   IconButton,
   InputBase,
   Typography,
@@ -17,7 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { api, onProgress, onTaskUpdated } from "../lib/api";
 import { formatBytes, formatEta, formatSpeed } from "../lib/format";
-import type { AppSettings, BridgeConfirmPayload, DownloadTask } from "../types";
+import { AppleSwitch, subtleTrackBg } from "../theme";
+import type { AppSettings, DownloadTask } from "../types";
 import { CarbonLogo } from "./CarbonLogo";
 import { CategoryBadge } from "./CategoryIcon";
 import { ProgressVisual } from "./ProgressVisual";
@@ -38,19 +37,17 @@ export function CaptureWindow({
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const [taskId, setTaskId] = useState<string | null>(initialTaskId ?? null);
+  const [inConfirmMode, setInConfirmMode] = useState(Boolean(confirmId));
+  const activeTaskId = initialTaskId ?? confirmId ?? null;
   const [task, setTask] = useState<DownloadTask | null>(null);
 
-  const [confirmPayload, setConfirmPayload] =
-    useState<BridgeConfirmPayload | null>(null);
   const [filename, setFilename] = useState("");
   const [saveDir, setSaveDir] = useState(settings.downloadDir);
-  const [probedSize, setProbedSize] = useState<number | null>(null);
-  const [probing, setProbing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [closeWhenDone, setCloseWhenDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const shownRef = useRef(false);
+  const hydratedRef = useRef(false);
 
   const ensureShown = () => {
     if (shownRef.current) return;
@@ -60,61 +57,23 @@ export function CaptureWindow({
   };
 
   useEffect(() => {
-    if (settings.downloadDir && !saveDir) {
-      setSaveDir(settings.downloadDir);
+    if (!activeTaskId) {
+      ensureShown();
+      return;
     }
-  }, [settings.downloadDir, saveDir]);
-
-  // Load confirm payload if opened in confirm mode
-  useEffect(() => {
-    if (!confirmId || taskId) return;
     let cancelled = false;
     api
-      .getConfirmPayload(confirmId)
-      .then((payload) => {
-        if (cancelled) return;
-        if (!payload) {
-          void getCurrentWindow().close();
-          return;
-        }
-        setConfirmPayload(payload);
-        setFilename(payload.filename || "");
-        setProbedSize(payload.totalSize);
-        ensureShown();
-
-        setProbing(true);
-        api
-          .probeUrl(payload.url, payload.headers)
-          .then((res) => {
-            if (cancelled) return;
-            setProbedSize(res.totalSize);
-            if (!payload.filename && res.filename) {
-              setFilename(res.filename);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (!cancelled) setProbing(false);
-          });
-      })
-      .catch(() => {
-        if (!cancelled) ensureShown();
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [confirmId, taskId]);
-
-  // Load task snapshot & subscribe to live updates
-  useEffect(() => {
-    if (!taskId) return;
-    let cancelled = false;
-    api
-      .getTask(taskId)
+      .getTask(activeTaskId)
       .then((t) => {
         if (cancelled) return;
-        if (t) setTask(t);
+        if (t) {
+          setTask(t);
+          if (!hydratedRef.current) {
+            hydratedRef.current = true;
+            setFilename(t.filename);
+            setSaveDir(t.saveDir || settings.downloadDir);
+          }
+        }
         ensureShown();
       })
       .catch(() => {
@@ -131,7 +90,7 @@ export function CaptureWindow({
 
     attach(
       onProgress((ticks) => {
-        const hit = ticks.find((x) => x.id === taskId);
+        const hit = ticks.find((x) => x.id === activeTaskId);
         if (!hit) return;
         setTask((prev) =>
           prev
@@ -150,7 +109,7 @@ export function CaptureWindow({
 
     attach(
       onTaskUpdated((updated) => {
-        if (updated.id === taskId) {
+        if (updated.id === activeTaskId) {
           setTask(updated);
         }
       })
@@ -160,9 +119,9 @@ export function CaptureWindow({
       cancelled = true;
       for (const fn of unlisteners) fn();
     };
-  }, [taskId]);
+  }, [activeTaskId, settings.downloadDir]);
 
-  // Auto-close smoothly when finished if opted in
+  // Smooth auto-close on finish if opted in
   useEffect(() => {
     if (closeWhenDone && task?.status === "completed") {
       const timer = window.setTimeout(() => {
@@ -172,36 +131,31 @@ export function CaptureWindow({
     }
   }, [closeWhenDone, task?.status]);
 
+  // Closing or cancelling NEVER removes the task from the main list — it stays paused for recovery
   const handleClose = async () => {
-    if (confirmId && !taskId) {
-      void api.discardConfirmPayload(confirmId);
-    }
     await getCurrentWindow().close();
   };
 
   const handleCancelActive = async () => {
-    if (task && task.status !== "completed") {
-      await api.deleteDownload(task.id, false);
+    if (task && (task.status === "downloading" || task.status === "queued")) {
+      await api.pauseDownload(task.id);
     }
     await getCurrentWindow().close();
   };
 
   const handleStartConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!confirmPayload || submitting) return;
+    if (!task || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      const created = await api.addDownload({
-        url: confirmPayload.url,
-        filename: filename.trim() || undefined,
-        saveDir: saveDir.trim() || undefined,
-        headers: confirmPayload.headers,
-        autoStart: true,
-      });
-      if (confirmId) void api.discardConfirmPayload(confirmId);
-      setTask(created);
-      setTaskId(created.id);
+      const started = await api.updateAndStartTask(
+        task.id,
+        filename.trim() || undefined,
+        saveDir.trim() || undefined
+      );
+      setTask(started);
+      setInConfirmMode(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -213,11 +167,6 @@ export function CaptureWindow({
     const picked = await api.pickFolder(saveDir);
     if (picked) setSaveDir(picked);
   };
-
-  const isConfirmMode = !taskId && Boolean(confirmPayload);
-  const titleText = isConfirmMode
-    ? dict.newDownload
-    : task?.filename || "Carbon";
 
   const isDownloading = task?.status === "downloading";
   const isPaused = task?.status === "paused";
@@ -231,6 +180,21 @@ export function CaptureWindow({
       : isCompleted
         ? 100
         : 0;
+  const etaStr = isDownloading ? formatEta(task?.eta) : "";
+
+  const headerTag = inConfirmMode
+    ? dict.newDownload
+    : isDownloading
+      ? dict.active
+      : isQueued
+        ? dict.queued
+        : isPaused
+          ? dict.paused
+          : isCompleted
+            ? dict.completed
+            : isError
+              ? dict.failed
+              : "Carbon";
 
   return (
     <Box
@@ -241,26 +205,24 @@ export function CaptureWindow({
         height: "100vh",
         width: "100vw",
         overflow: "hidden",
-        bgcolor: "background.default",
+        bgcolor: isDark ? "#141416" : "#FFFFFF",
         border: "1px solid",
         borderColor: "divider",
       }}
     >
-      {/* Compact frameless drag header */}
+      {/* Minimal frameless drag bar */}
       <Box
         className="chrome"
         sx={{
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          height: 34,
+          height: 36,
           flexShrink: 0,
-          pl: 1.5,
-          pr: 0.75,
-          bgcolor: "background.paper",
+          pl: 2,
+          pr: 1,
           borderBottom: "1px solid",
           borderColor: "divider",
-          gap: 1,
         }}
       >
         <Box
@@ -269,7 +231,6 @@ export function CaptureWindow({
             display: "flex",
             alignItems: "center",
             flex: 1,
-            minWidth: 0,
             height: "100%",
             gap: 1,
           }}
@@ -277,10 +238,17 @@ export function CaptureWindow({
           <CarbonLogo size={15} />
           <Typography
             data-tauri-drag-region
-            noWrap
-            sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}
+            sx={{
+              fontSize: 12,
+              fontWeight: 500,
+              color: isCompleted
+                ? "success.main"
+                : isError
+                  ? "error.main"
+                  : "text.secondary",
+            }}
           >
-            {titleText}
+            {headerTag}
           </Typography>
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
@@ -302,7 +270,7 @@ export function CaptureWindow({
                 color: "error.main",
                 bgcolor: isDark
                   ? "rgba(255,69,58,0.14)"
-                  : "rgba(255,59,48,0.1)",
+                  : "rgba(239,68,68,0.1)",
               },
             }}
           >
@@ -311,8 +279,8 @@ export function CaptureWindow({
         </Box>
       </Box>
 
-      {/* Body */}
-      {isConfirmMode && confirmPayload ? (
+      {/* Confirm Mode */}
+      {inConfirmMode && task ? (
         <Box
           component="form"
           onSubmit={handleStartConfirm}
@@ -322,17 +290,23 @@ export function CaptureWindow({
             flexDirection: "column",
             flex: 1,
             justifyContent: "space-between",
-            p: 2,
+            px: 2.25,
+            py: 2,
           }}
         >
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
               <CategoryBadge
-                filename={filename || confirmPayload.url}
-                mime={confirmPayload.mime}
-                size={40}
+                filename={filename || task.url}
+                mime={task.mime}
+                size={42}
               />
               <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography
+                  sx={{ fontSize: 11, color: "text.secondary", mb: 0.4 }}
+                >
+                  {dict.filename}
+                </Typography>
                 <InputBase
                   value={filename}
                   onChange={(e) => setFilename(e.target.value)}
@@ -343,66 +317,48 @@ export function CaptureWindow({
                     borderRadius: "7px",
                     border: "1px solid",
                     borderColor: "divider",
-                    bgcolor: "background.paper",
+                    bgcolor: "background.default",
                     fontSize: 12.5,
                   }}
                 />
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    mt: 0.5,
-                    minHeight: 16,
-                  }}
-                >
-                  {probing ? (
-                    <CircularProgress size={11} sx={{ color: "text.secondary" }} />
-                  ) : (
-                    probedSize !== null && (
-                      <Typography
-                        className="tabular"
-                        sx={{ fontSize: 11, color: "text.secondary" }}
-                      >
-                        {formatBytes(probedSize)}
-                      </Typography>
-                    )
-                  )}
-                </Box>
               </Box>
             </Box>
 
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-              <InputBase
-                value={saveDir}
-                onChange={(e) => setSaveDir(e.target.value)}
-                sx={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 32,
-                  px: 1.25,
-                  borderRadius: "7px",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  bgcolor: "background.paper",
-                  fontSize: 12,
-                }}
-              />
-              <IconButton
-                aria-label={dict.browse}
-                onClick={() => void handleBrowse()}
-                sx={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: "7px",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  bgcolor: "background.paper",
-                  color: "text.secondary",
-                }}
-              >
-                <FolderOpenRounded sx={{ fontSize: 16 }} />
-              </IconButton>
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4 }}>
+              <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+                {dict.saveTo}
+              </Typography>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                <InputBase
+                  value={saveDir}
+                  onChange={(e) => setSaveDir(e.target.value)}
+                  sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 32,
+                    px: 1.25,
+                    borderRadius: "7px",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.default",
+                    fontSize: 12,
+                  }}
+                />
+                <IconButton
+                  aria-label={dict.browse}
+                  onClick={() => void handleBrowse()}
+                  sx={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: "7px",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    color: "text.secondary",
+                  }}
+                >
+                  <FolderOpenRounded sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Box>
             </Box>
 
             {error && (
@@ -437,6 +393,7 @@ export function CaptureWindow({
           </Box>
         </Box>
       ) : task ? (
+        /* Live Download Details Mode */
         <Box
           className="anim-fade-slide"
           sx={{
@@ -444,10 +401,11 @@ export function CaptureWindow({
             flexDirection: "column",
             flex: 1,
             justifyContent: "space-between",
-            p: 2,
+            px: 2.25,
+            py: 2,
           }}
         >
-          {/* File header + status metric */}
+          {/* Hero file row */}
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             {isCompleted ? (
               <Box
@@ -455,17 +413,17 @@ export function CaptureWindow({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  width: 40,
-                  height: 40,
+                  width: 42,
+                  height: 42,
                   flexShrink: 0,
                   borderRadius: "10px",
                   bgcolor: isDark
-                    ? "rgba(48,209,88,0.18)"
-                    : "rgba(52,199,89,0.12)",
+                    ? "rgba(48,209,88,0.16)"
+                    : "rgba(34,197,94,0.12)",
                   color: "success.main",
                 }}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none">
                   <path
                     className="anim-check-path"
                     d="M5 12.5L9.8 17.2L19 7.5"
@@ -480,7 +438,7 @@ export function CaptureWindow({
               <CategoryBadge
                 filename={task.filename}
                 mime={task.mime}
-                size={40}
+                size={42}
                 error={isError}
               />
             )}
@@ -489,7 +447,12 @@ export function CaptureWindow({
               <Typography
                 noWrap
                 title={task.filename}
-                sx={{ fontSize: 13.5, fontWeight: 500, color: "text.primary" }}
+                sx={{
+                  fontSize: 14,
+                  fontWeight: 600,
+                  letterSpacing: "-0.01em",
+                  color: "text.primary",
+                }}
               >
                 {task.filename}
               </Typography>
@@ -497,9 +460,8 @@ export function CaptureWindow({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 1,
-                  mt: 0.25,
+                  gap: 1.5,
+                  mt: 0.3,
                 }}
               >
                 <Typography
@@ -510,61 +472,80 @@ export function CaptureWindow({
                     ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)}`
                     : formatBytes(task.downloaded)}
                 </Typography>
-
-                <Typography
-                  className="tabular"
-                  sx={{
-                    fontSize: 11.5,
-                    fontWeight: 500,
-                    color: isDownloading
-                      ? "primary.main"
-                      : isCompleted
-                        ? "success.main"
-                        : isError
-                          ? "error.main"
-                          : "text.secondary",
-                  }}
-                >
-                  {isDownloading
-                    ? `${formatSpeed(task.speed)}${
-                        task.eta !== null ? ` · ${formatEta(task.eta)}` : ""
-                      } · ${pct}%`
-                    : isQueued
-                      ? dict.queued
-                      : isPaused
-                        ? `${dict.paused} · ${pct}%`
-                        : isCompleted
-                          ? dict.completed
-                          : dict.failed}
-                </Typography>
+                {hasTotal && (
+                  <Typography
+                    className="tabular"
+                    sx={{
+                      fontSize: 11.5,
+                      fontWeight: 500,
+                      color: isCompleted ? "success.main" : "text.secondary",
+                    }}
+                  >
+                    {`${pct}%`}
+                  </Typography>
+                )}
               </Box>
             </Box>
           </Box>
 
-          {/* Animated Progress Bar or BitComet/GitHub Block Grid */}
-          <Box sx={{ my: 1 }}>
-            <ProgressVisual
-              style={settings.progressStyle}
-              variant="window"
-              status={task.status}
-              downloaded={task.downloaded}
-              totalSize={task.totalSize}
-              segments={task.segments}
-            />
+          {/* Clean telemetry + inset progress frame */}
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.85 }}>
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                minHeight: 20,
+              }}
+            >
+              <Typography
+                className="tabular"
+                sx={{
+                  fontSize: 15,
+                  fontWeight: 600,
+                  letterSpacing: "-0.02em",
+                  color: isDownloading
+                    ? "text.primary"
+                    : isError
+                      ? "error.main"
+                      : "text.secondary",
+                }}
+              >
+                {isDownloading
+                  ? formatSpeed(task.speed)
+                  : isError
+                    ? task.error || dict.failed
+                    : ""}
+              </Typography>
+              {etaStr && (
+                <Typography
+                  className="tabular"
+                  sx={{ fontSize: 12, color: "text.secondary" }}
+                >
+                  {etaStr}
+                </Typography>
+              )}
+            </Box>
+
+            <Box
+              sx={{
+                p: 1.25,
+                borderRadius: "9px",
+                bgcolor: subtleTrackBg(theme),
+              }}
+            >
+              <ProgressVisual
+                style={settings.progressStyle}
+                variant="window"
+                status={task.status}
+                downloaded={task.downloaded}
+                totalSize={task.totalSize}
+                segments={task.segments}
+              />
+            </Box>
           </Box>
 
-          {/* Error detail if failed */}
-          {isError && task.error && (
-            <Typography
-              noWrap
-              title={task.error}
-              sx={{ fontSize: 11, color: "error.main", mb: 0.5 }}
-            >
-              {task.error}
-            </Typography>
-          )}
-
-          {/* Footer controls */}
+          {/* Crisp desktop footer */}
           <Box
             sx={{
               display: "flex",
@@ -604,22 +585,27 @@ export function CaptureWindow({
               </>
             ) : (
               <>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      size="small"
-                      checked={closeWhenDone}
-                      onChange={(_, v) => setCloseWhenDone(v)}
-                      sx={{ p: 0.5 }}
-                    />
-                  }
-                  label={
-                    <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
-                      {dict.closeWhenDone}
-                    </Typography>
-                  }
-                  sx={{ m: 0 }}
-                />
+                <Box
+                  onClick={() => setCloseWhenDone((v) => !v)}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  <AppleSwitch
+                    checked={closeWhenDone}
+                    onChange={(_, v) => setCloseWhenDone(v)}
+                    inputProps={{ "aria-label": dict.closeWhenDone }}
+                  />
+                  <Typography
+                    sx={{ fontSize: 11.5, color: "text.secondary" }}
+                  >
+                    {dict.closeWhenDone}
+                  </Typography>
+                </Box>
+
                 <Box sx={{ display: "flex", gap: 0.75 }}>
                   {isError ? (
                     <Button

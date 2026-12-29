@@ -59,25 +59,7 @@ export function DownloadRow({
     ? Math.min(100, Math.round((task.downloaded / (task.totalSize as number)) * 100))
     : 0;
 
-  let rightMetric = "";
-  let rightColor = "text.secondary";
-  if (isDownloading) {
-    const etaStr = formatEta(task.eta);
-    rightMetric = etaStr
-      ? `${formatSpeed(task.speed)} · ${etaStr}`
-      : formatSpeed(task.speed);
-    rightColor = "primary.main";
-  } else if (isQueued) {
-    rightMetric = dict.queued;
-  } else if (isPaused) {
-    rightMetric = dict.paused;
-  } else if (isError) {
-    rightMetric = dict.failed;
-    rightColor = "error.main";
-  } else if (isCompleted) {
-    rightMetric = formatBytes(task.totalSize ?? task.downloaded);
-  }
-
+  const etaStr = isDownloading ? formatEta(task.eta) : "";
   const alwaysShowActions = isDownloading || isQueued || isError || selected;
 
   return (
@@ -155,28 +137,71 @@ export function DownloadRow({
             {task.filename}
           </Typography>
 
-          <Tooltip title={isError && task.error ? task.error : ""}>
-            <Typography
-              className="tabular"
-              sx={{
-                flexShrink: 0,
-                fontSize: 11.5,
-                fontWeight: isDownloading || isError ? 500 : 400,
-                color: rightColor,
-              }}
-            >
-              {rightMetric}
-            </Typography>
-          </Tooltip>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexShrink: 0 }}>
+            {isDownloading && (
+              <>
+                <Typography
+                  className="tabular"
+                  sx={{ fontSize: 11.5, fontWeight: 500, color: "primary.main" }}
+                >
+                  {formatSpeed(task.speed)}
+                </Typography>
+                {etaStr && (
+                  <Typography
+                    className="tabular"
+                    sx={{ fontSize: 11, color: "text.secondary" }}
+                  >
+                    {etaStr}
+                  </Typography>
+                )}
+              </>
+            )}
+
+            {isQueued && (
+              <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
+                {dict.queued}
+              </Typography>
+            )}
+
+            {isPaused && (
+              <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
+                {dict.paused}
+              </Typography>
+            )}
+
+            {isError && (
+              <Tooltip title={task.error || ""}>
+                <Typography
+                  sx={{ fontSize: 11.5, fontWeight: 500, color: "error.main" }}
+                >
+                  {dict.failed}
+                </Typography>
+              </Tooltip>
+            )}
+
+            {isCompleted && (
+              <Typography
+                className="tabular"
+                sx={{ fontSize: 11.5, color: "text.secondary" }}
+              >
+                {formatBytes(task.totalSize ?? task.downloaded)}
+              </Typography>
+            )}
+          </Box>
         </Box>
 
         {isCompleted ? (
-          <Typography
-            className="tabular"
-            sx={{ fontSize: 11, color: "text.secondary" }}
-          >
-            {`${pathBasename(task.saveDir)} · ${formatShortTime(task.completedAt)}`}
-          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
+              {pathBasename(task.saveDir)}
+            </Typography>
+            <Typography
+              className="tabular"
+              sx={{ fontSize: 11, color: "text.secondary", opacity: 0.78 }}
+            >
+              {formatShortTime(task.completedAt)}
+            </Typography>
+          </Box>
         ) : (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
             <ProgressVisual
@@ -187,20 +212,39 @@ export function DownloadRow({
               totalSize={task.totalSize}
               segments={task.segments}
             />
-            <Typography
-              className="tabular"
+            <Box
               sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "flex-end",
+                gap: 1,
                 flexShrink: 0,
-                fontSize: 11,
-                color: "text.secondary",
-                minWidth: hasTotal ? 112 : 56,
-                textAlign: "right",
+                minWidth: hasTotal ? 116 : 56,
               }}
             >
-              {hasTotal
-                ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)} · ${pct}%`
-                : formatBytes(task.downloaded)}
-            </Typography>
+              <Typography
+                className="tabular"
+                sx={{ fontSize: 11, color: "text.secondary" }}
+              >
+                {hasTotal
+                  ? `${formatBytes(task.downloaded)} / ${formatBytes(task.totalSize)}`
+                  : formatBytes(task.downloaded)}
+              </Typography>
+              {hasTotal && (
+                <Typography
+                  className="tabular"
+                  sx={{
+                    fontSize: 11,
+                    fontWeight: 500,
+                    color: "text.secondary",
+                    minWidth: 28,
+                    textAlign: "right",
+                  }}
+                >
+                  {`${pct}%`}
+                </Typography>
+              )}
+            </Box>
           </Box>
         )}
       </Box>

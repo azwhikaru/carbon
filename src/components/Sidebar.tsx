@@ -23,6 +23,23 @@ interface SidebarProps {
   dict: Dict;
 }
 
+function SidebarIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 16,
+        height: 16,
+        flexShrink: 0,
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
 export function Sidebar({
   platform,
   view,
@@ -92,7 +109,7 @@ export function Sidebar({
           alignItems: "center",
           height: 46,
           flexShrink: 0,
-          px: isMac ? 2 : 2,
+          px: 2,
           pt: isMac ? 2 : 0,
           gap: 1.1,
         }}
@@ -151,19 +168,21 @@ export function Sidebar({
                 },
               }}
             >
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    color: active
-                      ? item.accentCount
-                        ? "primary.main"
-                        : "text.primary"
-                      : "text.secondary",
-                  }}
-                >
-                  {item.icon}
-                </Box>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1.1 }}>
+                <SidebarIcon>
+                  <Box
+                    sx={{
+                      display: "flex",
+                      color: active
+                        ? item.accentCount
+                          ? "primary.main"
+                          : "text.primary"
+                        : "text.secondary",
+                    }}
+                  >
+                    {item.icon}
+                  </Box>
+                </SidebarIcon>
                 <span>{item.label}</span>
               </Box>
               {item.count !== undefined && (
@@ -183,12 +202,13 @@ export function Sidebar({
         })}
       </Stack>
 
-      {/* Quiet bottom utility section */}
+      {/* Bottom controls: speed -> limit -> settings -> browser status pinned at very bottom */}
       <Stack
         spacing={0.35}
         sx={{
           px: 1,
-          py: 1.25,
+          pt: 1,
+          pb: 0.75,
           borderTop: "1px solid",
           borderColor: "divider",
         }}
@@ -198,15 +218,17 @@ export function Sidebar({
             sx={{
               display: "flex",
               alignItems: "center",
-              gap: 0.75,
+              gap: 1.1,
               px: 1.1,
-              height: 24,
+              height: 28,
             }}
           >
-            <ArrowDownwardRounded sx={{ fontSize: 13, color: "primary.main" }} />
+            <SidebarIcon>
+              <ArrowDownwardRounded sx={{ fontSize: 16, color: "primary.main" }} />
+            </SidebarIcon>
             <Typography
               className="tabular"
-              sx={{ fontSize: 11.5, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
             >
               {formatSpeed(totalSpeed)}
             </Typography>
@@ -220,46 +242,23 @@ export function Sidebar({
           sx={{
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
-            height: 26,
+            gap: 1.1,
+            height: 30,
             px: 1.1,
             border: "none",
-            borderRadius: "6px",
+            borderRadius: "7px",
             cursor: "pointer",
             bgcolor: "transparent",
             color: speedLimitBps > 0 ? "primary.main" : "text.secondary",
-            fontSize: 11.5,
-            "&:hover": { bgcolor: "action.hover" },
+            fontSize: 12.5,
+            fontWeight: 500,
+            "&:hover": { bgcolor: "action.hover", color: speedLimitBps > 0 ? "primary.main" : "text.primary" },
           }}
         >
-          <Box sx={{ display: "flex", alignItems: "center", gap: 0.9 }}>
-            <SpeedRounded sx={{ fontSize: 14 }} />
-            <span className="tabular">{limitLabel}</span>
-          </Box>
-        </Box>
-
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1.1,
-            px: 1.25,
-            height: 24,
-          }}
-        >
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: "50%",
-              flexShrink: 0,
-              bgcolor: browserConnected ? "success.main" : "text.secondary",
-              opacity: browserConnected ? 1 : 0.35,
-            }}
-          />
-          <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
-            {dict.browser}
-          </Typography>
+          <SidebarIcon>
+            <SpeedRounded sx={{ fontSize: 16 }} />
+          </SidebarIcon>
+          <span className="tabular">{limitLabel}</span>
         </Box>
 
         <Box
@@ -269,10 +268,9 @@ export function Sidebar({
           sx={{
             display: "flex",
             alignItems: "center",
-            gap: 1,
+            gap: 1.1,
             height: 30,
             px: 1.1,
-            mt: 0.25,
             border: "none",
             borderRadius: "7px",
             cursor: "pointer",
@@ -296,10 +294,41 @@ export function Sidebar({
             },
           }}
         >
-          <TuneRounded sx={{ fontSize: 16 }} />
+          <SidebarIcon>
+            <TuneRounded sx={{ fontSize: 16 }} />
+          </SidebarIcon>
           <span>{dict.settings}</span>
         </Box>
       </Stack>
+
+      {/* Browser extension status pinned at very bottom */}
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1.1,
+          px: 2.1,
+          height: 32,
+          flexShrink: 0,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <SidebarIcon>
+          <Box
+            sx={{
+              width: 7,
+              height: 7,
+              borderRadius: "50%",
+              bgcolor: browserConnected ? "success.main" : "text.secondary",
+              opacity: browserConnected ? 1 : 0.35,
+            }}
+          />
+        </SidebarIcon>
+        <Typography sx={{ fontSize: 11.5, color: "text.secondary" }}>
+          {dict.browser}
+        </Typography>
+      </Box>
     </Box>
   );
 }
