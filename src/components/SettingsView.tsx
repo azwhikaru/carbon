@@ -252,7 +252,7 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                   alignItems: "center",
                   justifyContent: "space-between",
                   gap: 1,
-                  width: 248,
+                  width: 280,
                   height: 28,
                   px: 1.1,
                   borderRadius: "7px",
@@ -326,10 +326,10 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                 ]}
                 customLabel={dict.custom}
                 presetsTooltip={dict.presets}
-                min={1}
+                min={0}
                 max={100}
                 step={1}
-                formatValue={(v) => (v === 0 ? dict.unlimited : `${v} MB/s`)}
+                formatValue={(v) => (v === 0 ? dict.unlimited : `${v}M`)}
                 onChange={() => {}}
                 onCommit={(v) => patch("speedLimitBps", v * MB)}
               />
