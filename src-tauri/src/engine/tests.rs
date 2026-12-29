@@ -575,3 +575,116 @@ async fn hls_master_and_media_download_matches_sha256() {
     engine.shutdown_gracefully().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn hls_aes128_encrypted_download_matches_sha256() {
+    use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+    type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
+
+    let key: [u8; 16] = [
+        0x10, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        0x01,
+    ];
+    let media_seq = 5u64;
+    let seg_count = 4usize;
+
+    let mut plain_all = Vec::new();
+    let mut encrypted_segs = Vec::with_capacity(seg_count);
+    for i in 0..seg_count {
+        let mut plain = make_payload(12 * 1024 + 37);
+        plain[0] = (i + 1) as u8;
+        plain_all.extend_from_slice(&plain);
+
+        let iv: [u8; 16] = ((media_seq + i as u64) as u128).to_be_bytes();
+        let enc = Aes128CbcEnc::new(&key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(&plain);
+        encrypted_segs.push(enc);
+    }
+    let expected_hash = sha256_hex(&plain_all);
+    let enc_arc = Arc::new(encrypted_segs);
+
+    let app = Router::new()
+        .route(
+            "/enc.m3u8",
+            any(move || async move {
+                let mut body = format!(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:{media_seq}\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n"
+                );
+                for i in 0..seg_count {
+                    body.push_str(&format!("#EXTINF:4.0,\ns/{i}.ts\n"));
+                }
+                body.push_str("#EXT-X-ENDLIST\n");
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                    .body(Body::from(body))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/key.bin",
+            any(move || async move {
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .body(Body::from(key.to_vec()))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/s/{name}",
+            any(move |axum::extract::Path(name): axum::extract::Path<String>| {
+                let data = enc_arc.clone();
+                async move {
+                    let idx: usize = name.trim_end_matches(".ts").parse().unwrap();
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "video/mp2t")
+                        .body(Body::from(data[idx].clone()))
+                        .unwrap()
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("http://{addr}/enc.m3u8"),
+            filename: Some("secret.ts".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(bytes.len(), plain_all.len());
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn streaming_sha256_matches_expected() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("payload.bin");
+    let data = make_payload(1024 * 1024 + 99);
+    let expected = sha256_hex(&data);
+    std::fs::write(&path, &data).unwrap();
+    let got = compute_file_sha256(path).await.unwrap();
+    assert_eq!(got, expected);
+}

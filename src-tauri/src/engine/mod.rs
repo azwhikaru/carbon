@@ -614,7 +614,8 @@ impl DownloadEngine {
         };
 
         if let Some(temp) = temp_to_remove {
-            let _ = fs::remove_file(temp);
+            let _ = fs::remove_file(&temp);
+            hls::cleanup_hls_cache(&temp);
         }
         if let Some(t) = updated {
             self.persist_now().await;
@@ -673,6 +674,41 @@ impl DownloadEngine {
         }
     }
 
+    pub async fn retry_all_failed(&self) {
+        let mut temps = Vec::new();
+        let changed = {
+            let mut st = self.inner.state.write().await;
+            let mut changed = Vec::new();
+            for task in &mut st.tasks {
+                if task.status == TaskStatus::Error {
+                    temps.push(PathBuf::from(&task.temp_path));
+                    task.downloaded = 0;
+                    task.speed = 0;
+                    task.eta = None;
+                    task.segments.clear();
+                    task.error = None;
+                    task.completed_at = None;
+                    task.status = TaskStatus::Queued;
+                    changed.push(task.clone());
+                }
+            }
+            changed
+        };
+
+        for temp in temps {
+            let _ = fs::remove_file(&temp);
+            hls::cleanup_hls_cache(&temp);
+        }
+
+        if !changed.is_empty() {
+            self.persist_now().await;
+            for t in changed {
+                self.inner.sink.on_task_updated(t);
+            }
+            self.schedule().await;
+        }
+    }
+
     pub async fn delete_task(&self, id: &str, delete_file: bool) -> Result<(), String> {
         let (removed, cancel_tok) = {
             let mut st = self.inner.state.write().await;
@@ -694,6 +730,7 @@ impl DownloadEngine {
 
         if removed.status != TaskStatus::Completed {
             let _ = fs::remove_file(&removed.temp_path);
+            hls::cleanup_hls_cache(Path::new(&removed.temp_path));
         }
         if delete_file && removed.status == TaskStatus::Completed {
             let _ = fs::remove_file(&removed.file_path);
@@ -1034,4 +1071,25 @@ impl DownloadEngine {
         self.inner.shutdown.cancel();
         self.persist_now().await;
     }
+}
+
+pub async fn compute_file_sha256(file_path: PathBuf) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+
+        let mut file = fs::File::open(&file_path).map_err(|e| format!("File error: {e}"))?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            let n = file.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Ok(format!("{:x}", hasher.finalize()))
+    })
+    .await
+    .map_err(|e| format!("Hash task error: {e}"))?
 }
