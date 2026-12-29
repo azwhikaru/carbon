@@ -21,6 +21,8 @@ const MAX_RETRIES: u32 = 5;
 #[derive(Clone)]
 pub struct SharedProgress {
     pub downloaded: Arc<AtomicU64>,
+    pub net_received: Arc<AtomicU64>,
+    pub disk_written: Arc<AtomicU64>,
     pub segments: Arc<Mutex<Vec<SegmentState>>>,
     pub total_size: Arc<AtomicU64>, // 0 means unknown unless has_total_size is true
     pub has_total_size: Arc<AtomicBool>,
@@ -35,6 +37,8 @@ impl SharedProgress {
         };
         Self {
             downloaded: Arc::new(AtomicU64::new(initial_downloaded)),
+            net_received: Arc::new(AtomicU64::new(initial_downloaded)),
+            disk_written: Arc::new(AtomicU64::new(initial_downloaded)),
             segments: Arc::new(Mutex::new(task.segments.clone())),
             total_size: Arc::new(AtomicU64::new(task.total_size.unwrap_or(0))),
             has_total_size: Arc::new(AtomicBool::new(task.total_size.is_some())),
@@ -50,6 +54,13 @@ impl SharedProgress {
         };
         let segs = self.segments.lock().unwrap().clone();
         (dl, total, segs)
+    }
+
+    pub fn io_snapshot(&self) -> (u64, u64) {
+        (
+            self.net_received.load(Ordering::Relaxed),
+            self.disk_written.load(Ordering::Relaxed),
+        )
     }
 }
 
@@ -131,6 +142,8 @@ pub async fn run_download(
             Err(e) => return RunOutcome::Failed(format!("File error: {e}")),
         };
 
+        let seg_cancel = cancel.child_token();
+
         let ctx = Arc::new(SharedCtx {
             client: client.clone(),
             url: task.final_url.clone(),
@@ -138,7 +151,7 @@ pub async fn run_download(
             if_range: task.etag.clone().or_else(|| task.last_modified.clone()),
             writer,
             limiter: limiter.clone(),
-            cancel: cancel.clone(),
+            cancel: seg_cancel.clone(),
             progress: progress.clone(),
             fallback_to_single: AtomicBool::new(false),
         });
@@ -163,18 +176,18 @@ pub async fn run_download(
             match res {
                 Ok(Ok(())) => {}
                 Ok(Err(err)) => {
-                    if first_error.is_none() && !cancel.is_cancelled() {
+                    if first_error.is_none() && !seg_cancel.is_cancelled() {
                         first_error = Some(err);
                     }
                     if !ctx.fallback_to_single.load(Ordering::Relaxed) {
-                        cancel.cancel();
+                        seg_cancel.cancel();
                     }
                 }
                 Err(join_err) => {
-                    if first_error.is_none() && !cancel.is_cancelled() {
+                    if first_error.is_none() && !seg_cancel.is_cancelled() {
                         first_error = Some(format!("Worker error: {join_err}"));
                     }
-                    cancel.cancel();
+                    seg_cancel.cancel();
                 }
             }
         }
@@ -183,23 +196,29 @@ pub async fn run_download(
         let _ = ctx.writer.sync_data();
         drop(ctx);
 
-        if need_fallback {
+        if need_fallback && !cancel.is_cancelled() {
             // Server ignored Range mid-download; fall back cleanly to single stream
             progress.segments.lock().unwrap().clear();
             progress.downloaded.store(0, Ordering::Relaxed);
+            progress.net_received.store(0, Ordering::Relaxed);
+            progress.disk_written.store(0, Ordering::Relaxed);
             return run_single_stream(
                 client,
                 task,
                 temp_path,
                 final_path,
                 limiter,
-                CancellationToken::new(),
+                cancel,
                 progress,
             )
             .await;
         }
 
         if cancel.is_cancelled() {
+            return RunOutcome::Paused;
+        }
+
+        if seg_cancel.is_cancelled() {
             return if let Some(err) = first_error {
                 RunOutcome::Failed(err)
             } else {
@@ -248,7 +267,10 @@ async fn run_single_stream(
             return RunOutcome::Paused;
         }
 
-        let resp_res = client.get(&task.final_url).headers(headers.clone()).send().await;
+        let resp_res = tokio::select! {
+            _ = cancel.cancelled() => return RunOutcome::Paused,
+            r = client.get(&task.final_url).headers(headers.clone()).send() => r,
+        };
         let resp = match resp_res {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
@@ -285,6 +307,8 @@ async fn run_single_stream(
         };
 
         progress.downloaded.store(0, Ordering::Relaxed);
+        progress.net_received.store(0, Ordering::Relaxed);
+        progress.disk_written.store(0, Ordering::Relaxed);
         progress.segments.lock().unwrap().clear();
 
         let mut stream = resp.bytes_stream();
@@ -302,6 +326,9 @@ async fn run_single_stream(
                     if cancel.is_cancelled() {
                         break;
                     }
+                    progress
+                        .net_received
+                        .fetch_add(chunk.len() as u64, Ordering::Relaxed);
                     buf.extend_from_slice(&chunk);
                     if buf.len() >= WRITE_BUFFER_CAP {
                         let written = buf.len() as u64;
@@ -310,6 +337,7 @@ async fn run_single_stream(
                             break;
                         }
                         offset += written;
+                        progress.disk_written.fetch_add(written, Ordering::Relaxed);
                         progress.downloaded.store(offset, Ordering::Relaxed);
                     }
                 }
@@ -326,6 +354,7 @@ async fn run_single_stream(
                 failed_err = Some(format!("Write error: {e}"));
             } else {
                 offset += written;
+                progress.disk_written.fetch_add(written, Ordering::Relaxed);
                 progress.downloaded.store(offset, Ordering::Relaxed);
             }
         }
@@ -440,7 +469,10 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
             }
         }
 
-        let resp = match ctx.client.get(&ctx.url).headers(headers).send().await {
+        let resp = match tokio::select! {
+            _ = ctx.cancel.cancelled() => return Ok(()),
+            r = ctx.client.get(&ctx.url).headers(headers).send() => r,
+        } {
             Ok(r) => r,
             Err(e) => {
                 if ctx.cancel.is_cancelled() {
@@ -547,6 +579,9 @@ async fn download_segment(ctx: &Arc<SharedCtx>, seg_idx: usize) -> Result<(), St
                 break;
             }
             let final_take = slice.len().min((latest_end - write_cursor + 1) as usize);
+            ctx.progress
+                .net_received
+                .fetch_add(final_take as u64, Ordering::Relaxed);
             buf.extend_from_slice(&slice[..final_take]);
             write_cursor += final_take as u64;
 
@@ -618,6 +653,7 @@ async fn flush_segment_buffer(
     flush_buffer(&ctx.writer, offset, buf)
         .await
         .map_err(|e| format!("Write error: {e}"))?;
+    ctx.progress.disk_written.fetch_add(len, Ordering::Relaxed);
 
     let mut segs = ctx.progress.segments.lock().unwrap();
     let seg = &mut segs[seg_idx];

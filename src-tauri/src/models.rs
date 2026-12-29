@@ -44,6 +44,25 @@ impl SegmentState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SpeedSample {
+    pub net_bps: u64,
+    pub disk_bps: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStats {
+    pub peak_net_bps: u64,
+    pub avg_net_bps: u64,
+    pub peak_disk_bps: u64,
+    pub avg_disk_bps: u64,
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub samples: Vec<SpeedSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DownloadTask {
     pub id: String,
     pub url: String,
@@ -57,6 +76,8 @@ pub struct DownloadTask {
     #[serde(default)]
     pub speed: u64,
     #[serde(default)]
+    pub disk_speed: u64,
+    #[serde(default)]
     pub eta: Option<u64>,
     pub status: TaskStatus,
     pub supports_range: bool,
@@ -69,9 +90,13 @@ pub struct DownloadTask {
     pub segments: Vec<SegmentState>,
     pub error: Option<String>,
     pub created_at: i64,
+    #[serde(default)]
+    pub started_at: Option<i64>,
     pub completed_at: Option<i64>,
     #[serde(default)]
     pub filename_locked: bool,
+    #[serde(default)]
+    pub stats: TaskStats,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,8 +239,11 @@ pub struct ProgressTick {
     pub downloaded: u64,
     pub total_size: Option<u64>,
     pub speed: u64,
+    pub disk_speed: u64,
     pub eta: Option<u64>,
     pub segments: Vec<SegmentState>,
+    #[serde(default)]
+    pub sample: Option<SpeedSample>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

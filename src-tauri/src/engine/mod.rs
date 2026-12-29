@@ -15,7 +15,8 @@ use crate::engine::probe::{filename_from_url, probe_url, sanitize_filename, sani
 use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
 use crate::engine::writer::unique_file_path;
 use crate::models::{
-    AddTaskRequest, AppSettings, CategoryRule, DownloadTask, ProbeResult, ProgressTick, TaskStatus,
+    AddTaskRequest, AppSettings, CategoryRule, DownloadTask, ProbeResult, ProgressTick,
+    SpeedSample, TaskStats, TaskStatus,
 };
 use crate::storage::Storage;
 use reqwest::Client;
@@ -46,10 +47,68 @@ impl EventSink for NoopEventSink {
     fn on_summary(&self, _active_count: usize, _total_speed: u64) {}
 }
 
+const MAX_RAW_SAMPLES: usize = 7200;
+const MAX_DISPLAY_SAMPLES: usize = 60;
+
 struct ActiveHandle {
+    run_id: u64,
     cancel: CancellationToken,
     progress: SharedProgress,
     meter: SpeedMeter,
+    net_meter: SpeedMeter,
+    disk_meter: SpeedMeter,
+    started_instant: Instant,
+    raw_samples: Vec<SpeedSample>,
+    peak_net_bps: u64,
+    peak_disk_bps: u64,
+    tick_counter: u64,
+}
+
+fn downsample_samples(samples: &[SpeedSample], max_points: usize) -> Vec<SpeedSample> {
+    if samples.len() <= max_points || max_points == 0 {
+        return samples.to_vec();
+    }
+    let mut out = Vec::with_capacity(max_points);
+    let len = samples.len();
+    for i in 0..max_points {
+        let start = i * len / max_points;
+        let end = ((i + 1) * len / max_points).max(start + 1).min(len);
+        let slice = &samples[start..end];
+        let count = slice.len() as u64;
+        let avg_net = slice.iter().map(|s| s.net_bps).sum::<u64>() / count;
+        let avg_disk = slice.iter().map(|s| s.disk_bps).sum::<u64>() / count;
+        out.push(SpeedSample {
+            net_bps: avg_net,
+            disk_bps: avg_disk,
+        });
+    }
+    out
+}
+
+fn snapshot_active_stats(handle: &ActiveHandle, prior: &TaskStats, total_bytes: u64) -> TaskStats {
+    let run_ms = handle.started_instant.elapsed().as_millis() as u64;
+    let duration_ms = prior.duration_ms.saturating_add(run_ms);
+    let avg_net_bps = if duration_ms > 0 {
+        total_bytes.saturating_mul(1000) / duration_ms
+    } else {
+        prior.avg_net_bps
+    };
+    let avg_disk_bps = if duration_ms > 0 {
+        total_bytes.saturating_mul(1000) / duration_ms
+    } else {
+        prior.avg_disk_bps
+    };
+    let mut combined = prior.samples.clone();
+    combined.extend(handle.raw_samples.iter().cloned());
+    let samples = downsample_samples(&combined, MAX_DISPLAY_SAMPLES);
+    TaskStats {
+        peak_net_bps: prior.peak_net_bps.max(handle.peak_net_bps),
+        avg_net_bps,
+        peak_disk_bps: prior.peak_disk_bps.max(handle.peak_disk_bps),
+        avg_disk_bps,
+        duration_ms,
+        samples,
+    }
 }
 
 struct EngineState {
@@ -57,6 +116,7 @@ struct EngineState {
     settings: AppSettings,
     client: Client,
     active: HashMap<String, ActiveHandle>,
+    next_run_id: u64,
     dirty_persist: bool,
 }
 
@@ -199,6 +259,7 @@ impl DownloadEngine {
                 settings,
                 client,
                 active: HashMap::new(),
+                next_run_id: 1,
                 dirty_persist: false,
             }),
             limiter,
@@ -243,22 +304,63 @@ impl DownloadEngine {
                     active_count = active_ids.len();
 
                     for id in active_ids {
-                        let (dl, total, segs, speed, eta) = if let Some(handle) = st.active.get_mut(&id) {
-                            let (dl, total, segs) = handle.progress.snapshot();
-                            let speed = handle.meter.record(dl, now);
-                            let eta = SpeedMeter::compute_eta(speed, dl, total);
-                            (dl, total, segs, speed, eta)
-                        } else {
-                            continue;
-                        };
+                        let (dl, total, segs, speed, disk_speed, eta, sample) =
+                            if let Some(handle) = st.active.get_mut(&id) {
+                                let (dl, total, segs) = handle.progress.snapshot();
+                                let (net_bytes, disk_bytes) = handle.progress.io_snapshot();
+                                let dl_speed = handle.meter.record(dl, now);
+                                let net_speed_raw = handle.net_meter.record(net_bytes, now);
+                                let net_speed = net_speed_raw.max(dl_speed);
+                                let disk_speed = handle.disk_meter.record(disk_bytes, now);
+                                let eta = SpeedMeter::compute_eta(net_speed, dl, total);
+
+                                handle.peak_net_bps = handle.peak_net_bps.max(net_speed);
+                                handle.peak_disk_bps = handle.peak_disk_bps.max(disk_speed);
+                                handle.tick_counter += 1;
+
+                                let sample = if handle.tick_counter % 2 == 0 {
+                                    let s = SpeedSample {
+                                        net_bps: net_speed,
+                                        disk_bps: disk_speed,
+                                    };
+                                    if handle.raw_samples.len() < MAX_RAW_SAMPLES {
+                                        handle.raw_samples.push(s.clone());
+                                    } else {
+                                        handle.raw_samples.remove(0);
+                                        handle.raw_samples.push(s.clone());
+                                    }
+                                    Some(s)
+                                } else {
+                                    None
+                                };
+                                (dl, total, segs, net_speed, disk_speed, eta, sample)
+                            } else {
+                                continue;
+                            };
                         total_speed += speed;
 
+                        let peak_net = st.active.get(&id).map(|h| h.peak_net_bps).unwrap_or(0);
+                        let peak_disk = st.active.get(&id).map(|h| h.peak_disk_bps).unwrap_or(0);
+
                         if let Some(task) = st.tasks.iter_mut().find(|t| t.id == id) {
+                            if task.status != TaskStatus::Downloading {
+                                continue;
+                            }
                             task.downloaded = dl;
                             task.total_size = total;
                             task.speed = speed;
+                            task.disk_speed = disk_speed;
                             task.eta = eta;
                             task.segments = segs.clone();
+                            task.stats.peak_net_bps = task.stats.peak_net_bps.max(peak_net);
+                            task.stats.peak_disk_bps = task.stats.peak_disk_bps.max(peak_disk);
+                            if let Some(ref s) = sample {
+                                task.stats.samples.push(s.clone());
+                                if task.stats.samples.len() > MAX_DISPLAY_SAMPLES {
+                                    let drain = task.stats.samples.len() - MAX_DISPLAY_SAMPLES;
+                                    task.stats.samples.drain(0..drain);
+                                }
+                            }
                         }
 
                         ticks.push(ProgressTick {
@@ -266,8 +368,10 @@ impl DownloadEngine {
                             downloaded: dl,
                             total_size: total,
                             speed,
+                            disk_speed,
                             eta,
                             segments: segs,
+                            sample,
                         });
                     }
 
@@ -451,6 +555,7 @@ impl DownloadEngine {
             total_size: None,
             downloaded: 0,
             speed: 0,
+            disk_speed: 0,
             eta: None,
             status: if auto_start {
                 TaskStatus::Queued
@@ -465,8 +570,10 @@ impl DownloadEngine {
             segments: Vec::new(),
             error: None,
             created_at: now_millis(),
+            started_at: None,
             completed_at: None,
             filename_locked: has_override_name,
+            stats: TaskStats::default(),
         };
 
         {
@@ -541,13 +648,22 @@ impl DownloadEngine {
     pub async fn pause_task(&self, id: &str) -> Result<(), String> {
         let updated = {
             let mut st = self.inner.state.write().await;
-            if let Some(handle) = st.active.get(id) {
+            let removed_handle = st.active.remove(id);
+            if let Some(ref handle) = removed_handle {
                 handle.cancel.cancel();
             }
             if let Some(task) = st.tasks.iter_mut().find(|t| t.id == id) {
+                if let Some(ref handle) = removed_handle {
+                    let (dl, total, segs) = handle.progress.snapshot();
+                    task.downloaded = dl;
+                    task.total_size = total;
+                    task.segments = segs;
+                    task.stats = snapshot_active_stats(handle, &task.stats, dl);
+                }
                 if matches!(task.status, TaskStatus::Queued | TaskStatus::Downloading) {
                     task.status = TaskStatus::Paused;
                     task.speed = 0;
+                    task.disk_speed = 0;
                     task.eta = None;
                     Some(task.clone())
                 } else {
@@ -564,6 +680,49 @@ impl DownloadEngine {
             self.schedule().await;
         }
         Ok(())
+    }
+
+    pub async fn pause_tasks(&self, ids: &[String]) {
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let changed = {
+            let mut st = self.inner.state.write().await;
+            let mut removed_handles: HashMap<String, ActiveHandle> = HashMap::new();
+            for id in &id_set {
+                if let Some(handle) = st.active.remove(*id) {
+                    handle.cancel.cancel();
+                    removed_handles.insert((*id).to_string(), handle);
+                }
+            }
+            let mut changed = Vec::new();
+            for task in &mut st.tasks {
+                if !id_set.contains(task.id.as_str()) {
+                    continue;
+                }
+                if let Some(handle) = removed_handles.get(&task.id) {
+                    let (dl, total, segs) = handle.progress.snapshot();
+                    task.downloaded = dl;
+                    task.total_size = total;
+                    task.segments = segs;
+                    task.stats = snapshot_active_stats(handle, &task.stats, dl);
+                }
+                if matches!(task.status, TaskStatus::Queued | TaskStatus::Downloading) {
+                    task.status = TaskStatus::Paused;
+                    task.speed = 0;
+                    task.disk_speed = 0;
+                    task.eta = None;
+                    changed.push(task.clone());
+                }
+            }
+            changed
+        };
+
+        if !changed.is_empty() {
+            self.persist_now().await;
+            for t in changed {
+                self.inner.sink.on_task_updated(t);
+            }
+            self.schedule().await;
+        }
     }
 
     pub async fn resume_task(&self, id: &str) -> Result<(), String> {
@@ -574,6 +733,7 @@ impl DownloadEngine {
                     task.status = TaskStatus::Queued;
                     task.error = None;
                     task.speed = 0;
+                    task.disk_speed = 0;
                     task.eta = None;
                     Some(task.clone())
                 } else {
@@ -592,20 +752,52 @@ impl DownloadEngine {
         Ok(())
     }
 
+    pub async fn resume_tasks(&self, ids: &[String]) {
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let changed = {
+            let mut st = self.inner.state.write().await;
+            let mut changed = Vec::new();
+            for task in &mut st.tasks {
+                if id_set.contains(task.id.as_str())
+                    && matches!(task.status, TaskStatus::Paused | TaskStatus::Error)
+                {
+                    task.status = TaskStatus::Queued;
+                    task.error = None;
+                    task.speed = 0;
+                    task.disk_speed = 0;
+                    task.eta = None;
+                    changed.push(task.clone());
+                }
+            }
+            changed
+        };
+
+        if !changed.is_empty() {
+            self.persist_now().await;
+            for t in changed {
+                self.inner.sink.on_task_updated(t);
+            }
+            self.schedule().await;
+        }
+    }
+
     pub async fn retry_task(&self, id: &str) -> Result<(), String> {
         let (temp_to_remove, updated) = {
             let mut st = self.inner.state.write().await;
-            if let Some(handle) = st.active.get(id) {
+            if let Some(handle) = st.active.remove(id) {
                 handle.cancel.cancel();
             }
             if let Some(task) = st.tasks.iter_mut().find(|t| t.id == id) {
                 let temp = PathBuf::from(&task.temp_path);
                 task.downloaded = 0;
                 task.speed = 0;
+                task.disk_speed = 0;
                 task.eta = None;
                 task.segments.clear();
                 task.error = None;
+                task.started_at = None;
                 task.completed_at = None;
+                task.stats = TaskStats::default();
                 task.status = TaskStatus::Queued;
                 (Some(temp), Some(task.clone()))
             } else {
@@ -628,14 +820,23 @@ impl DownloadEngine {
     pub async fn pause_all(&self) {
         let changed = {
             let mut st = self.inner.state.write().await;
-            let mut changed = Vec::new();
-            for handle in st.active.values() {
+            let active_map: HashMap<String, ActiveHandle> = st.active.drain().collect();
+            for handle in active_map.values() {
                 handle.cancel.cancel();
             }
+            let mut changed = Vec::new();
             for task in &mut st.tasks {
+                if let Some(handle) = active_map.get(&task.id) {
+                    let (dl, total, segs) = handle.progress.snapshot();
+                    task.downloaded = dl;
+                    task.total_size = total;
+                    task.segments = segs;
+                    task.stats = snapshot_active_stats(handle, &task.stats, dl);
+                }
                 if matches!(task.status, TaskStatus::Queued | TaskStatus::Downloading) {
                     task.status = TaskStatus::Paused;
                     task.speed = 0;
+                    task.disk_speed = 0;
                     task.eta = None;
                     changed.push(task.clone());
                 }
@@ -710,36 +911,66 @@ impl DownloadEngine {
     }
 
     pub async fn delete_task(&self, id: &str, delete_file: bool) -> Result<(), String> {
-        let (removed, cancel_tok) = {
+        let count = self.delete_tasks(&[id.to_string()], delete_file).await?;
+        if count == 0 {
+            return Err("Task not found".to_string());
+        }
+        Ok(())
+    }
+
+    pub async fn delete_tasks(&self, ids: &[String], delete_file: bool) -> Result<usize, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let id_set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let (removed_tasks, cancels) = {
             let mut st = self.inner.state.write().await;
-            let cancel = st.active.remove(id).map(|h| h.cancel);
-            let idx = st
-                .tasks
-                .iter()
-                .position(|t| t.id == id)
-                .ok_or_else(|| "Task not found".to_string())?;
-            let removed = st.tasks.remove(idx);
-            (removed, cancel)
+            let mut cancels = Vec::new();
+            for id in &id_set {
+                if let Some(h) = st.active.remove(*id) {
+                    cancels.push(h.cancel);
+                }
+            }
+            let mut removed = Vec::new();
+            let mut kept = Vec::with_capacity(st.tasks.len());
+            for task in st.tasks.drain(..) {
+                if id_set.contains(task.id.as_str()) {
+                    removed.push(task);
+                } else {
+                    kept.push(task);
+                }
+            }
+            st.tasks = kept;
+            (removed, cancels)
         };
 
-        if let Some(tok) = cancel_tok {
-            tok.cancel();
-            // Brief wait so worker releases file handle on Windows before unlinking
+        let removed_count = removed_tasks.len();
+        if removed_count == 0 {
+            return Ok(0);
+        }
+
+        if !cancels.is_empty() {
+            for tok in cancels {
+                tok.cancel();
+            }
+            // Brief wait so workers release file handles on Windows before unlinking
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
 
-        if removed.status != TaskStatus::Completed {
-            let _ = fs::remove_file(&removed.temp_path);
-            hls::cleanup_hls_cache(Path::new(&removed.temp_path));
-        }
-        if delete_file && removed.status == TaskStatus::Completed {
-            let _ = fs::remove_file(&removed.file_path);
+        for removed in removed_tasks {
+            if removed.status != TaskStatus::Completed {
+                let _ = fs::remove_file(&removed.temp_path);
+                hls::cleanup_hls_cache(Path::new(&removed.temp_path));
+            }
+            if delete_file && removed.status == TaskStatus::Completed {
+                let _ = fs::remove_file(&removed.file_path);
+            }
         }
 
         self.persist_now().await;
         self.inner.sink.on_tasks_changed();
         self.schedule().await;
-        Ok(())
+        Ok(removed_count)
     }
 
     pub async fn clear_completed(&self) {
@@ -757,7 +988,7 @@ impl DownloadEngine {
     }
 
     pub async fn schedule(&self) {
-        let to_spawn: Vec<(DownloadTask, usize, CancellationToken, SharedProgress)> = {
+        let to_spawn: Vec<(DownloadTask, usize, u64, CancellationToken, SharedProgress)> = {
             let mut st = self.inner.state.write().await;
             let max_concurrent = st.settings.max_concurrent.max(1);
             let segs_cfg = st.settings.segments.max(1);
@@ -780,12 +1011,18 @@ impl DownloadEngine {
             }
 
             for idx in changed_indices {
+                let run_id = st.next_run_id;
+                st.next_run_id = st.next_run_id.wrapping_add(1).max(1);
                 let (task_clone, task_id, progress) = {
                     let task = &mut st.tasks[idx];
                     task.status = TaskStatus::Downloading;
                     task.error = None;
                     task.speed = 0;
+                    task.disk_speed = 0;
                     task.eta = None;
+                    if task.started_at.is_none() {
+                        task.started_at = Some(now_millis());
+                    }
                     let progress = SharedProgress::from_task(task);
                     (task.clone(), task.id.clone(), progress)
                 };
@@ -793,19 +1030,27 @@ impl DownloadEngine {
                 st.active.insert(
                     task_id,
                     ActiveHandle {
+                        run_id,
                         cancel: cancel.clone(),
                         progress: progress.clone(),
                         meter: SpeedMeter::new(),
+                        net_meter: SpeedMeter::new(),
+                        disk_meter: SpeedMeter::new(),
+                        started_instant: Instant::now(),
+                        raw_samples: Vec::new(),
+                        peak_net_bps: 0,
+                        peak_disk_bps: 0,
+                        tick_counter: 0,
                     },
                 );
-                list.push((task_clone, segs_cfg, cancel, progress));
+                list.push((task_clone, segs_cfg, run_id, cancel, progress));
             }
             list
         };
 
-        for (task, segs_cfg, cancel, progress) in to_spawn {
+        for (task, segs_cfg, run_id, cancel, progress) in to_spawn {
             self.inner.sink.on_task_updated(task.clone());
-            self.spawn_worker(task, segs_cfg, cancel, progress);
+            self.spawn_worker(task, segs_cfg, run_id, cancel, progress);
         }
     }
 
@@ -813,6 +1058,7 @@ impl DownloadEngine {
         &self,
         mut task: DownloadTask,
         segs_cfg: usize,
+        run_id: u64,
         cancel: CancellationToken,
         progress: SharedProgress,
     ) {
@@ -865,47 +1111,93 @@ impl DownloadEngine {
             let (dl, total, segs) = progress.snapshot();
             let updated = {
                 let mut st = engine.inner.state.write().await;
-                st.active.remove(&task_id);
-                if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
-                    t.downloaded = dl;
-                    t.total_size = total;
-                    t.segments = segs;
-                    t.speed = 0;
-                    t.eta = None;
-
-                    match outcome {
-                        RunOutcome::Completed {
-                            final_path,
-                            total_size,
-                        } => {
-                            t.file_path = final_path.to_string_lossy().to_string();
-                            if let Some(name) = final_path.file_name() {
-                                t.filename = name.to_string_lossy().to_string();
-                            }
-                            t.total_size = Some(total_size);
-                            t.downloaded = total_size;
-                            t.status = TaskStatus::Completed;
-                            t.completed_at = Some(now_millis());
-                            t.error = None;
-                        }
-                        RunOutcome::Paused => {
-                            if t.status != TaskStatus::Completed {
-                                t.status = TaskStatus::Paused;
-                            }
-                        }
-                        RunOutcome::Failed(err) => {
-                            t.status = TaskStatus::Error;
-                            t.error = Some(err);
-                        }
-                    }
-                    Some(t.clone())
-                } else {
+                let matches_run = st
+                    .active
+                    .get(&task_id)
+                    .map(|h| h.run_id == run_id)
+                    .unwrap_or(false);
+                if !matches_run {
+                    // Task was already paused, retried, resumed with a newer run, or deleted
                     None
+                } else {
+                    let handle = st.active.remove(&task_id).expect("checked above");
+                    if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task_id) {
+                        t.downloaded = dl;
+                        t.total_size = total;
+                        t.segments = segs;
+                        t.speed = 0;
+                        t.disk_speed = 0;
+                        t.eta = None;
+
+                        match outcome {
+                            RunOutcome::Completed {
+                                final_path,
+                                total_size,
+                            } => {
+                                let run_ms = handle.started_instant.elapsed().as_millis().max(1) as u64;
+                                let duration_ms = t.stats.duration_ms.saturating_add(run_ms).max(1);
+                                let avg_net_bps = total_size.saturating_mul(1000) / duration_ms;
+                                let avg_disk_bps = total_size.saturating_mul(1000) / duration_ms;
+                                let peak_net_bps = t
+                                    .stats
+                                    .peak_net_bps
+                                    .max(handle.peak_net_bps)
+                                    .max(avg_net_bps);
+                                let peak_disk_bps = t
+                                    .stats
+                                    .peak_disk_bps
+                                    .max(handle.peak_disk_bps)
+                                    .max(avg_disk_bps);
+
+                                let mut combined = t.stats.samples.clone();
+                                combined.extend(handle.raw_samples.iter().cloned());
+                                if combined.is_empty() {
+                                    combined.push(SpeedSample {
+                                        net_bps: avg_net_bps,
+                                        disk_bps: avg_disk_bps,
+                                    });
+                                }
+                                let samples = downsample_samples(&combined, MAX_DISPLAY_SAMPLES);
+
+                                t.stats = TaskStats {
+                                    peak_net_bps,
+                                    avg_net_bps,
+                                    peak_disk_bps,
+                                    avg_disk_bps,
+                                    duration_ms,
+                                    samples,
+                                };
+                                t.file_path = final_path.to_string_lossy().to_string();
+                                if let Some(name) = final_path.file_name() {
+                                    t.filename = name.to_string_lossy().to_string();
+                                }
+                                t.total_size = Some(total_size);
+                                t.downloaded = total_size;
+                                t.status = TaskStatus::Completed;
+                                t.completed_at = Some(now_millis());
+                                t.error = None;
+                            }
+                            RunOutcome::Paused => {
+                                t.stats = snapshot_active_stats(&handle, &t.stats, dl);
+                                if t.status != TaskStatus::Completed {
+                                    t.status = TaskStatus::Paused;
+                                }
+                            }
+                            RunOutcome::Failed(err) => {
+                                t.stats = snapshot_active_stats(&handle, &t.stats, dl);
+                                t.status = TaskStatus::Error;
+                                t.error = Some(err);
+                            }
+                        }
+                        Some(t.clone())
+                    } else {
+                        None
+                    }
                 }
             };
 
-            engine.persist_now().await;
             if let Some(t) = updated {
+                engine.persist_now().await;
                 engine.inner.sink.on_task_updated(t);
             }
             engine.schedule().await;

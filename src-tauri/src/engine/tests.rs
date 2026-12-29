@@ -688,3 +688,80 @@ async fn streaming_sha256_matches_expected() {
     let got = compute_file_sha256(path).await.unwrap();
     assert_eq!(got, expected);
 }
+
+#[tokio::test]
+async fn capture_pause_resume_records_stats_and_batch_delete() {
+    let payload = Arc::new(make_payload(2 * 1024 * 1024));
+    let expected_hash = sha256_hex(&payload);
+    let (base_url, server) = spawn_test_server(payload).await;
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    settings.segments = 4;
+    engine.update_settings(settings).await.unwrap();
+
+    // Simulate browser-captured download -> immediate pause -> immediate resume -> complete
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/slow.bin?delay=15"),
+            filename: Some("video.mp4".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    engine.pause_task(&task.id).await.unwrap();
+    let paused = engine.get_task(&task.id).await.unwrap();
+    assert_eq!(paused.status, TaskStatus::Paused);
+
+    engine.resume_task(&task.id).await.unwrap();
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    assert_eq!(sha256_hex(&std::fs::read(&done.file_path).unwrap()), expected_hash);
+    assert!(done.stats.duration_ms > 0);
+    assert!(done.stats.avg_net_bps > 0);
+    assert!(!done.stats.samples.is_empty());
+
+    // Add a second active slow task + third paused task, then batch delete all 3
+    let active_task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/slow.bin?delay=80"),
+            filename: Some("active.bin".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+    let paused_task = engine
+        .add_task(AddTaskRequest {
+            url: "https://example.invalid/never.zip".to_string(),
+            filename: Some("never.zip".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(false),
+        })
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let removed = engine
+        .delete_tasks(
+            &[done.id.clone(), active_task.id.clone(), paused_task.id.clone()],
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed, 3);
+    assert!(engine.list_tasks().await.is_empty());
+    // File on disk is preserved when delete_file=false
+    assert!(std::path::Path::new(&done.file_path).exists());
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}

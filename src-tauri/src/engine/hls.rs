@@ -297,6 +297,7 @@ async fn download_segment_file(
     decrypt: Option<([u8; 16], [u8; 16])>,
     limiter: &Arc<SpeedLimiter>,
     cancel: &CancellationToken,
+    progress: &SharedProgress,
 ) -> Result<u64, String> {
     let mut attempt = 0u32;
     loop {
@@ -304,7 +305,10 @@ async fn download_segment_file(
             return Err("Cancelled".to_string());
         }
         let hdrs = build_request_headers(headers);
-        let resp = match client.get(url).headers(hdrs).send().await {
+        let resp = match tokio::select! {
+            _ = cancel.cancelled() => return Err("Cancelled".to_string()),
+            r = client.get(url).headers(hdrs).send() => r,
+        } {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 if attempt < HLS_MAX_RETRIES
@@ -330,7 +334,10 @@ async fn download_segment_file(
             }
         };
 
-        let raw_bytes = match resp.bytes().await {
+        let raw_bytes = match tokio::select! {
+            _ = cancel.cancelled() => return Err("Cancelled".to_string()),
+            b = resp.bytes() => b,
+        } {
             Ok(b) => b,
             Err(e) => {
                 if attempt < HLS_MAX_RETRIES {
@@ -348,6 +355,9 @@ async fn download_segment_file(
         if cancel.is_cancelled() {
             return Err("Cancelled".to_string());
         }
+        progress
+            .net_received
+            .fetch_add(raw_bytes.len() as u64, Ordering::Relaxed);
 
         let payload = if let Some((key, iv)) = decrypt {
             decrypt_aes128_cbc(&raw_bytes, &key, &iv)?
@@ -367,6 +377,7 @@ async fn download_segment_file(
         .map_err(|e| format!("Write join error: {e}"))?
         .map_err(|e| format!("Segment write error: {e}"))?;
 
+        progress.disk_written.fetch_add(len, Ordering::Relaxed);
         return Ok(len);
     }
 }
@@ -444,6 +455,7 @@ pub async fn run_hls_download(
                 init_decrypt,
                 &limiter,
                 &cancel,
+                &progress,
             )
             .await
             {
@@ -483,6 +495,8 @@ pub async fn run_hls_download(
     }
     done_bytes.store(existing_bytes, Ordering::Relaxed);
     progress.downloaded.store(existing_bytes, Ordering::Relaxed);
+    progress.net_received.store(existing_bytes, Ordering::Relaxed);
+    progress.disk_written.store(existing_bytes, Ordering::Relaxed);
     progress.has_total_size.store(false, Ordering::Relaxed);
 
     let sem = Arc::new(Semaphore::new(concurrency.clamp(1, 16)));
@@ -512,9 +526,17 @@ pub async fn run_hls_download(
                 Ok(p) => p,
                 Err(_) => return Err("Cancelled".to_string()),
             };
-            let written =
-                download_segment_file(&c, &url_owned, &hdrs, &seg_file, decrypt, &lim, &tok)
-                    .await?;
+            let written = download_segment_file(
+                &c,
+                &url_owned,
+                &hdrs,
+                &seg_file,
+                decrypt,
+                &lim,
+                &tok,
+                &prog,
+            )
+            .await?;
             let total_dl = bytes_ctr.fetch_add(written, Ordering::Relaxed) + written;
             prog.downloaded.store(total_dl, Ordering::Relaxed);
             let mut segs = prog.segments.lock().unwrap();

@@ -22,7 +22,9 @@
         "resizable": true,
         "shadow": true,
         "visible": false,
-        "center": true
+        "center": true,
+        "zoomHotkeysEnabled": false,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

@@ -48,7 +48,7 @@ pub fn discard_confirm_payload(state: State<'_, AppState>, confirm_id: String) {
 }
 
 #[tauri::command]
-pub fn open_task_window(app: AppHandle, task_id: String) -> Result<(), String> {
+pub async fn open_task_window(app: AppHandle, task_id: String) -> Result<(), String> {
     spawn_capture_window(&app, "task", &task_id);
     Ok(())
 }
@@ -133,6 +133,27 @@ pub async fn delete_download(
     delete_file: bool,
 ) -> Result<(), String> {
     state.engine.delete_task(&id, delete_file).await
+}
+
+#[tauri::command]
+pub async fn delete_tasks(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    delete_file: bool,
+) -> Result<usize, String> {
+    state.engine.delete_tasks(&ids, delete_file).await
+}
+
+#[tauri::command]
+pub async fn pause_tasks(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    state.engine.pause_tasks(&ids).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resume_tasks(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), String> {
+    state.engine.resume_tasks(&ids).await;
+    Ok(())
 }
 
 #[tauri::command]

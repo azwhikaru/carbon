@@ -89,22 +89,34 @@ pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
     }
 
     let (width, height) = if kind == "confirm" {
-        (480.0, 282.0)
+        (480.0, 290.0)
     } else {
-        (480.0, 254.0)
+        (500.0, 386.0)
     };
 
     let url = format!("index.html?view=capture&{kind}={id}");
     let app_clone = app.clone();
-    let _ = WebviewWindowBuilder::new(&app_clone, &label, WebviewUrl::App(PathBuf::from(url)))
+    std::thread::spawn(move || {
+        let builder = WebviewWindowBuilder::new(
+            &app_clone,
+            &label,
+            WebviewUrl::App(PathBuf::from(url)),
+        )
         .title("Carbon")
         .inner_size(width, height)
         .resizable(false)
         .decorations(false)
         .shadow(true)
         .center()
-        .visible(false)
-        .build();
+        .visible(true)
+        .focused(true)
+        .zoom_hotkeys_enabled(false);
+
+        #[cfg(target_os = "windows")]
+        let builder = builder.browser_accelerator_keys(false);
+
+        let _ = builder.build();
+    });
 }
 
 fn format_speed_short(bps: u64) -> String {
@@ -299,6 +311,9 @@ pub fn run() {
             commands::compute_task_sha256,
             commands::reset_category_rules,
             commands::delete_download,
+            commands::delete_tasks,
+            commands::pause_tasks,
+            commands::resume_tasks,
             commands::pause_all,
             commands::resume_all,
             commands::clear_completed,
