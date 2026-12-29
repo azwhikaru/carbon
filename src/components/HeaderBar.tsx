@@ -3,6 +3,7 @@ import CleaningServicesRounded from "@mui/icons-material/CleaningServicesRounded
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import PauseRounded from "@mui/icons-material/PauseRounded";
 import PlayArrowRounded from "@mui/icons-material/PlayArrowRounded";
+import RefreshRounded from "@mui/icons-material/RefreshRounded";
 import RemoveRounded from "@mui/icons-material/RemoveRounded";
 import SearchRounded from "@mui/icons-material/SearchRounded";
 import {
@@ -27,9 +28,11 @@ interface HeaderBarProps {
   onSearchChange: (value: string) => void;
   downloadingCount: number;
   pausedCount: number;
+  failedCount: number;
   completedCount: number;
   onPauseAll: () => void;
   onResumeAll: () => void;
+  onRetryAllFailed: () => void;
   onClearCompleted: () => void;
   onOpenNew: () => void;
   onHide: () => void;
@@ -44,9 +47,11 @@ export function HeaderBar({
   onSearchChange,
   downloadingCount,
   pausedCount,
+  failedCount,
   completedCount,
   onPauseAll,
   onResumeAll,
+  onRetryAllFailed,
   onClearCompleted,
   onOpenNew,
   onHide,
@@ -120,6 +125,18 @@ export function HeaderBar({
                 sx={{ width: 28, height: 28, color: "text.secondary" }}
               >
                 <PlayArrowRounded sx={{ fontSize: 17 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+
+          {failedCount > 0 && (
+            <Tooltip title={dict.retryFailed}>
+              <IconButton
+                aria-label={dict.retryFailed}
+                onClick={onRetryAllFailed}
+                sx={{ width: 28, height: 28, color: "error.main" }}
+              >
+                <RefreshRounded sx={{ fontSize: 16 }} />
               </IconButton>
             </Tooltip>
           )}

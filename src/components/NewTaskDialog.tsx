@@ -9,9 +9,10 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dict } from "../i18n";
 import { api } from "../lib/api";
+import { expandUrls } from "../lib/batch";
 import { formatBytes, isHttpUrl } from "../lib/format";
 import type { AddTaskRequest } from "../types";
 
@@ -44,13 +45,17 @@ export function NewTaskDialog({
   const urlRef = useRef<HTMLInputElement>(null);
   const filenameEdited = useRef(Boolean(initialFilename));
 
+  const expandedUrls = useMemo(() => expandUrls(url), [url]);
+  const isBatch = expandedUrls.length > 1;
+  const singleUrl = expandedUrls.length === 1 ? expandedUrls[0] : "";
+
   useEffect(() => {
     urlRef.current?.focus();
     if (!initialUrl) {
       navigator.clipboard
         .readText()
         .then((text) => {
-          if (text && isHttpUrl(text)) {
+          if (text && expandUrls(text).length > 0) {
             setUrl((prev) => prev || text.trim());
           }
         })
@@ -59,8 +64,7 @@ export function NewTaskDialog({
   }, [initialUrl]);
 
   useEffect(() => {
-    const trimmed = url.trim();
-    if (!isHttpUrl(trimmed)) {
+    if (!singleUrl || !isHttpUrl(singleUrl)) {
       setSize(null);
       return;
     }
@@ -70,7 +74,7 @@ export function NewTaskDialog({
       setProbing(true);
       setError(null);
       try {
-        const res = await api.probeUrl(trimmed, initialHeaders);
+        const res = await api.probeUrl(singleUrl, initialHeaders);
         if (cancelled) return;
         setSize(res.totalSize);
         if (!filenameEdited.current && res.filename) {
@@ -87,7 +91,7 @@ export function NewTaskDialog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [url, initialHeaders]);
+  }, [singleUrl, initialHeaders]);
 
   const handleBrowse = async () => {
     const picked = await api.pickFolder(saveDir);
@@ -96,18 +100,28 @@ export function NewTaskDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = url.trim();
-    if (!isHttpUrl(trimmed) || submitting) return;
+    if (expandedUrls.length === 0 || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      await onSubmit({
-        url: trimmed,
-        filename: filename.trim() || undefined,
-        saveDir: saveDir.trim() || undefined,
-        headers: initialHeaders,
-        autoStart: true,
-      });
+      if (isBatch) {
+        for (const u of expandedUrls) {
+          await onSubmit({
+            url: u,
+            saveDir: saveDir.trim() || undefined,
+            headers: initialHeaders,
+            autoStart: true,
+          });
+        }
+      } else {
+        await onSubmit({
+          url: singleUrl,
+          filename: filename.trim() || undefined,
+          saveDir: saveDir.trim() || undefined,
+          headers: initialHeaders,
+          autoStart: true,
+        });
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -115,7 +129,7 @@ export function NewTaskDialog({
     }
   };
 
-  const valid = isHttpUrl(url);
+  const valid = expandedUrls.length > 0;
 
   return (
     <Dialog
@@ -123,7 +137,7 @@ export function NewTaskDialog({
       onClose={onClose}
       fullWidth
       maxWidth={false}
-      slotProps={{ paper: { sx: { maxWidth: 430 } } }}
+      slotProps={{ paper: { sx: { maxWidth: 440 } } }}
     >
       <Box component="form" onSubmit={handleSubmit} sx={{ p: 2.25 }}>
         <Box
@@ -137,7 +151,14 @@ export function NewTaskDialog({
           <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>
             {dict.newDownload}
           </Typography>
-          {probing ? (
+          {isBatch ? (
+            <Typography
+              className="tabular"
+              sx={{ fontSize: 12, fontWeight: 600, color: "primary.main" }}
+            >
+              {expandedUrls.length}
+            </Typography>
+          ) : probing ? (
             <CircularProgress size={13} sx={{ color: "text.secondary" }} />
           ) : (
             size !== null && (
@@ -155,12 +176,22 @@ export function NewTaskDialog({
           <FieldRow label={dict.url}>
             <InputBase
               inputRef={urlRef}
+              multiline
+              minRows={1}
+              maxRows={5}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && valid) {
+                  e.preventDefault();
+                  void handleSubmit(e as unknown as React.FormEvent);
+                }
+              }}
               placeholder="https://"
               sx={{
                 width: "100%",
-                height: 34,
+                minHeight: 34,
+                py: 0.75,
                 px: 1.25,
                 borderRadius: "7px",
                 border: "1px solid",
@@ -170,24 +201,26 @@ export function NewTaskDialog({
             />
           </FieldRow>
 
-          <FieldRow label={dict.filename}>
-            <InputBase
-              value={filename}
-              onChange={(e) => {
-                filenameEdited.current = true;
-                setFilename(e.target.value);
-              }}
-              sx={{
-                width: "100%",
-                height: 34,
-                px: 1.25,
-                borderRadius: "7px",
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-              }}
-            />
-          </FieldRow>
+          {!isBatch && (
+            <FieldRow label={dict.filename}>
+              <InputBase
+                value={filename}
+                onChange={(e) => {
+                  filenameEdited.current = true;
+                  setFilename(e.target.value);
+                }}
+                sx={{
+                  width: "100%",
+                  height: 34,
+                  px: 1.25,
+                  borderRadius: "7px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.default",
+                }}
+              />
+            </FieldRow>
+          )}
 
           <FieldRow label={dict.saveTo}>
             <Box sx={{ display: "flex", gap: 0.75, width: "100%" }}>

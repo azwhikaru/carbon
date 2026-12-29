@@ -73,6 +73,13 @@ const zh = {
   password: "密码",
   apply: "应用",
   saved: "已应用",
+  retryFailed: "重试失败",
+  reset: "重置",
+  verify: "校验",
+  copied: "已复制",
+  matched: "一致",
+  mismatch: "不一致",
+  fileMissing: "文件不存在",
 } as const;
 
 const en: Record<keyof typeof zh, string> = {
@@ -148,6 +155,13 @@ const en: Record<keyof typeof zh, string> = {
   password: "Password",
   apply: "Apply",
   saved: "Applied",
+  retryFailed: "Retry Failed",
+  reset: "Reset",
+  verify: "Verify",
+  copied: "Copied",
+  matched: "Matched",
+  mismatch: "Mismatch",
+  fileMissing: "File not found",
 };
 
 export type Dict = Record<keyof typeof zh, string>;

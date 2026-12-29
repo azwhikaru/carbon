@@ -376,22 +376,32 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
               <Typography sx={{ fontSize: 12.5, fontWeight: 500 }}>
                 {dict.organizeByCategory}
               </Typography>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 {settings.organizeByCategory && (
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    onClick={addCategoryRule}
-                    startIcon={<AddRounded sx={{ fontSize: "15px !important" }} />}
-                    sx={{
-                      height: 26,
-                      px: 1.1,
-                      fontSize: 11.5,
-                      "& .MuiButton-startIcon": { mr: 0.3, ml: -0.2 },
-                    }}
-                  >
-                    {dict.add}
-                  </Button>
+                  <>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={() => void api.resetCategoryRules()}
+                      sx={{ height: 26, px: 1.1, fontSize: 11.5 }}
+                    >
+                      {dict.reset}
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      onClick={addCategoryRule}
+                      startIcon={<AddRounded sx={{ fontSize: "15px !important" }} />}
+                      sx={{
+                        height: 26,
+                        px: 1.1,
+                        fontSize: 11.5,
+                        "& .MuiButton-startIcon": { mr: 0.3, ml: -0.2 },
+                      }}
+                    >
+                      {dict.add}
+                    </Button>
+                  </>
                 )}
                 <AppleSwitch
                   checked={settings.organizeByCategory}

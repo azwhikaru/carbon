@@ -1,4 +1,4 @@
-import { Box, CssBaseline, ThemeProvider } from "@mui/material";
+import { Box, CssBaseline, Snackbar, ThemeProvider } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptureWindow } from "./components/CaptureWindow";
 import { DownloadList } from "./components/DownloadList";
@@ -14,7 +14,7 @@ import {
   onTasksChanged,
   onTaskUpdated,
 } from "./lib/api";
-import { isHttpUrl } from "./lib/format";
+import { expandUrls } from "./lib/batch";
 import { createCarbonTheme } from "./theme";
 import type {
   AddTaskRequest,
@@ -82,6 +82,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newDialog, setNewDialog] = useState<NewDialogState | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const dict = useMemo(
     () => getDict(resolveLang(settings.language)),
@@ -215,10 +216,11 @@ export default function App() {
     };
   }, [route.isCapture, refreshTasks, refreshStatus]);
 
-  const { counts, downloadingCount, pausedCount, totalSpeed } = useMemo(() => {
+  const { counts, downloadingCount, pausedCount, failedCount, totalSpeed } = useMemo(() => {
     let active = 0;
     let dl = 0;
     let paused = 0;
+    let failed = 0;
     let completed = 0;
     let speed = 0;
     for (const t of tasks) {
@@ -231,6 +233,8 @@ export default function App() {
           speed += t.speed || 0;
         } else if (t.status === "paused") {
           paused++;
+        } else if (t.status === "error") {
+          failed++;
         }
       }
     }
@@ -238,6 +242,7 @@ export default function App() {
       counts: { all: tasks.length, active, completed },
       downloadingCount: dl,
       pausedCount: paused,
+      failedCount: failed,
       totalSpeed: speed,
     };
   }, [tasks]);
@@ -304,7 +309,7 @@ export default function App() {
         navigator.clipboard
           .readText()
           .then((text) => {
-            if (text && isHttpUrl(text)) {
+            if (text && expandUrls(text).length > 0) {
               setNewDialog({ url: text.trim() });
             }
           })
@@ -352,11 +357,19 @@ export default function App() {
       e.dataTransfer.getData("text/uri-list") ||
       e.dataTransfer.getData("text/plain");
     if (raw) {
-      const first = raw.split(/\r?\n/).find((l) => l && !l.startsWith("#"));
-      if (first && isHttpUrl(first)) {
-        setNewDialog({ url: first.trim() });
+      const urls = expandUrls(raw);
+      if (urls.length > 0) {
+        setNewDialog({ url: urls.join("\n") });
       }
     }
+  };
+
+  const handleOpenFile = (id: string) => {
+    api.openTaskFile(id).catch(() => setToast(dict.fileMissing));
+  };
+
+  const handleRevealFile = (id: string) => {
+    api.revealTaskFile(id).catch(() => setToast(dict.fileMissing));
   };
 
   const handleAddDownload = async (req: AddTaskRequest) => {
@@ -435,9 +448,11 @@ export default function App() {
               onSearchChange={setSearch}
               downloadingCount={downloadingCount}
               pausedCount={pausedCount}
+              failedCount={failedCount}
               completedCount={counts.completed}
               onPauseAll={() => void api.pauseAll()}
               onResumeAll={() => void api.resumeAll()}
+              onRetryAllFailed={() => void api.retryAllFailed()}
               onClearCompleted={() => void api.clearCompleted()}
               onOpenNew={() => setNewDialog({})}
               onHide={() => void api.hideToTray()}
@@ -461,8 +476,8 @@ export default function App() {
                 onPause={(id) => void api.pauseDownload(id)}
                 onResume={(id) => void api.resumeDownload(id)}
                 onRetry={(id) => void api.retryDownload(id)}
-                onOpen={(id) => void api.openTaskFile(id)}
-                onReveal={(id) => void api.revealTaskFile(id)}
+                onOpen={handleOpenFile}
+                onReveal={handleRevealFile}
                 onPopOut={(id) => void api.openTaskWindow(id)}
                 onDelete={(id, deleteFile) =>
                   void api.deleteDownload(id, deleteFile)
@@ -482,6 +497,26 @@ export default function App() {
               onSubmit={handleAddDownload}
             />
           )}
+
+          <Snackbar
+            open={toast !== null}
+            autoHideDuration={2000}
+            onClose={() => setToast(null)}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+            message={toast}
+            slotProps={{
+              content: {
+                sx: {
+                  minWidth: "auto",
+                  py: 0.4,
+                  px: 1.5,
+                  fontSize: 12,
+                  borderRadius: "8px",
+                  boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
+                },
+              },
+            }}
+          />
         </Box>
       )}
     </ThemeProvider>

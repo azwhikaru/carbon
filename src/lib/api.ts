@@ -29,6 +29,10 @@ export const api = {
   pauseDownload: (id: string) => invoke<void>("pause_download", { id }),
   resumeDownload: (id: string) => invoke<void>("resume_download", { id }),
   retryDownload: (id: string) => invoke<void>("retry_download", { id }),
+  retryAllFailed: () => invoke<void>("retry_all_failed"),
+  computeTaskSha256: (id: string) =>
+    invoke<string>("compute_task_sha256", { id }),
+  resetCategoryRules: () => invoke<AppSettings>("reset_category_rules"),
   deleteDownload: (id: string, deleteFile: boolean) =>
     invoke<void>("delete_download", { id, deleteFile }),
   pauseAll: () => invoke<void>("pause_all"),

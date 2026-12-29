@@ -1,12 +1,14 @@
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
 import RemoveRounded from "@mui/icons-material/RemoveRounded";
+import VerifiedUserRounded from "@mui/icons-material/VerifiedUserRounded";
 import {
   Box,
   Button,
   CircularProgress,
   IconButton,
   InputBase,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -46,8 +48,45 @@ export function CaptureWindow({
   const [submitting, setSubmitting] = useState(false);
   const [closeWhenDone, setCloseWhenDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hashOpen, setHashOpen] = useState(false);
+  const [hashLoading, setHashLoading] = useState(false);
+  const [hashValue, setHashValue] = useState<string | null>(null);
+  const [expectedHash, setExpectedHash] = useState("");
+  const [hashCopied, setHashCopied] = useState(false);
   const shownRef = useRef(false);
   const hydratedRef = useRef(false);
+
+  const handleToggleVerify = async () => {
+    if (!task || task.status !== "completed") return;
+    if (hashOpen) {
+      setHashOpen(false);
+      return;
+    }
+    setHashOpen(true);
+    if (hashValue) return;
+    setHashLoading(true);
+    try {
+      const digest = await api.computeTaskSha256(task.id);
+      setHashValue(digest);
+    } catch {
+      setHashValue(null);
+    } finally {
+      setHashLoading(false);
+    }
+  };
+
+  const handleCopyHash = () => {
+    if (!hashValue) return;
+    void navigator.clipboard.writeText(hashValue);
+    setHashCopied(true);
+    window.setTimeout(() => setHashCopied(false), 1200);
+  };
+
+  const normalizedExpected = expectedHash.trim().toLowerCase();
+  const hashMatches =
+    hashValue && normalizedExpected.length > 0
+      ? normalizedExpected === hashValue
+      : null;
 
   const ensureShown = () => {
     if (shownRef.current) return;
@@ -488,7 +527,7 @@ export function CaptureWindow({
             </Box>
           </Box>
 
-          {/* Clean telemetry + inset progress frame */}
+          {/* Clean telemetry + inset progress frame (or optional checksum strip when completed) */}
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.85 }}>
             <Box
               sx={{
@@ -527,22 +566,97 @@ export function CaptureWindow({
               )}
             </Box>
 
-            <Box
-              sx={{
-                p: 1.25,
-                borderRadius: "9px",
-                bgcolor: subtleTrackBg(theme),
-              }}
-            >
-              <ProgressVisual
-                style={settings.progressStyle}
-                variant="window"
-                status={task.status}
-                downloaded={task.downloaded}
-                totalSize={task.totalSize}
-                segments={task.segments}
-              />
-            </Box>
+            {isCompleted && hashOpen ? (
+              <Box
+                className="anim-fade-slide"
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  px: 1.25,
+                  height: 36,
+                  borderRadius: "9px",
+                  bgcolor: subtleTrackBg(theme),
+                }}
+              >
+                {hashLoading ? (
+                  <CircularProgress size={13} sx={{ color: "text.secondary" }} />
+                ) : (
+                  <>
+                    <Tooltip title={hashCopied ? dict.copied : hashValue || ""}>
+                      <Typography
+                        onClick={handleCopyHash}
+                        className="tabular"
+                        sx={{
+                          fontSize: 11,
+                          fontFamily: "ui-monospace, Consolas, monospace",
+                          color: hashCopied ? "success.main" : "text.primary",
+                          cursor: "pointer",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {hashCopied
+                          ? dict.copied
+                          : hashValue
+                            ? `${hashValue.slice(0, 12)}...${hashValue.slice(-8)}`
+                            : "—"}
+                      </Typography>
+                    </Tooltip>
+                    <InputBase
+                      value={expectedHash}
+                      onChange={(e) => setExpectedHash(e.target.value)}
+                      placeholder="SHA-256"
+                      sx={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: 24,
+                        px: 0.9,
+                        borderRadius: "6px",
+                        bgcolor: "background.default",
+                        fontSize: 11,
+                        fontFamily: "ui-monospace, Consolas, monospace",
+                        border: "1px solid",
+                        borderColor:
+                          hashMatches === true
+                            ? "success.main"
+                            : hashMatches === false
+                              ? "error.main"
+                              : "divider",
+                      }}
+                    />
+                    {hashMatches !== null && (
+                      <Typography
+                        sx={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          flexShrink: 0,
+                          color: hashMatches ? "success.main" : "error.main",
+                        }}
+                      >
+                        {hashMatches ? dict.matched : dict.mismatch}
+                      </Typography>
+                    )}
+                  </>
+                )}
+              </Box>
+            ) : (
+              <Box
+                sx={{
+                  p: 1.25,
+                  borderRadius: "9px",
+                  bgcolor: subtleTrackBg(theme),
+                }}
+              >
+                <ProgressVisual
+                  style={settings.progressStyle}
+                  variant="window"
+                  status={task.status}
+                  downloaded={task.downloaded}
+                  totalSize={task.totalSize}
+                  segments={task.segments}
+                />
+              </Box>
+            )}
           </Box>
 
           {/* Crisp desktop footer */}
@@ -556,14 +670,32 @@ export function CaptureWindow({
           >
             {isCompleted ? (
               <>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={() => void api.revealTaskFile(task.id)}
-                  sx={{ height: 30, px: 1.5, fontSize: 12 }}
-                >
-                  {dict.showInFolder}
-                </Button>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    onClick={() => void api.revealTaskFile(task.id)}
+                    sx={{ height: 30, px: 1.5, fontSize: 12 }}
+                  >
+                    {dict.showInFolder}
+                  </Button>
+                  <Tooltip title={dict.verify}>
+                    <IconButton
+                      aria-label={dict.verify}
+                      onClick={() => void handleToggleVerify()}
+                      sx={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: "7px",
+                        border: "1px solid",
+                        borderColor: hashOpen ? "primary.main" : "divider",
+                        color: hashOpen ? "primary.main" : "text.secondary",
+                      }}
+                    >
+                      <VerifiedUserRounded sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
+                </Box>
                 <Box sx={{ display: "flex", gap: 0.75 }}>
                   <Button
                     variant="contained"
