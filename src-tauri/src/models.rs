@@ -1,0 +1,150 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskStatus {
+    Queued,
+    Downloading,
+    Paused,
+    Completed,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentState {
+    pub id: usize,
+    pub start: u64,
+    pub end: u64, // inclusive
+    pub downloaded: u64,
+}
+
+impl SegmentState {
+    pub fn total_len(&self) -> u64 {
+        if self.end >= self.start {
+            self.end - self.start + 1
+        } else {
+            0
+        }
+    }
+
+    pub fn remaining(&self) -> u64 {
+        self.total_len().saturating_sub(self.downloaded)
+    }
+
+    pub fn current_pos(&self) -> u64 {
+        self.start.saturating_add(self.downloaded)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.downloaded >= self.total_len()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadTask {
+    pub id: String,
+    pub url: String,
+    pub final_url: String,
+    pub filename: String,
+    pub save_dir: String,
+    pub file_path: String,
+    pub temp_path: String,
+    pub total_size: Option<u64>,
+    pub downloaded: u64,
+    #[serde(default)]
+    pub speed: u64,
+    #[serde(default)]
+    pub eta: Option<u64>,
+    pub status: TaskStatus,
+    pub supports_range: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub segments: Vec<SegmentState>,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub completed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddTaskRequest {
+    pub url: String,
+    pub filename: Option<String>,
+    pub save_dir: Option<String>,
+    pub headers: Option<HashMap<String, String>>,
+    pub auto_start: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeResult {
+    pub final_url: String,
+    pub filename: String,
+    pub total_size: Option<u64>,
+    pub supports_range: bool,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub mime: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub download_dir: String,
+    pub segments: usize,
+    pub max_concurrent: usize,
+    pub speed_limit_bps: u64,
+    pub close_to_tray: bool,
+    pub start_minimized: bool,
+    pub auto_start: bool,
+    pub confirm_browser_downloads: bool,
+    pub theme: String,
+    pub language: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            download_dir: crate::storage::default_download_dir()
+                .to_string_lossy()
+                .to_string(),
+            segments: 8,
+            max_concurrent: 3,
+            speed_limit_bps: 0,
+            close_to_tray: true,
+            start_minimized: false,
+            auto_start: false,
+            confirm_browser_downloads: false,
+            theme: "system".to_string(),
+            language: "auto".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressTick {
+    pub id: String,
+    pub downloaded: u64,
+    pub total_size: Option<u64>,
+    pub speed: u64,
+    pub eta: Option<u64>,
+    pub segments: Vec<SegmentState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeConfirmPayload {
+    pub url: String,
+    pub filename: Option<String>,
+    pub headers: HashMap<String, String>,
+    pub total_size: Option<u64>,
+    pub mime: Option<String>,
+}

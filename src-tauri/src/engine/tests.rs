@@ -1,0 +1,362 @@
+use super::*;
+use crate::engine::probe::{parse_content_disposition, sanitize_filename};
+use axum::body::Body;
+use axum::extract::Query;
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tempfile::TempDir;
+use tokio::net::TcpListener;
+
+fn make_payload(len: usize) -> Vec<u8> {
+    let mut out = vec![0u8; len];
+    let mut x: u32 = 0x1234_5678;
+    for b in &mut out {
+        x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+        *b = (x >> 24) as u8;
+    }
+    out
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn parse_range(range_hdr: &str, total: usize) -> Option<(usize, usize)> {
+    let s = range_hdr.strip_prefix("bytes=")?;
+    let (a, b) = s.split_once('-')?;
+    let start: usize = a.parse().ok()?;
+    let end: usize = if b.is_empty() {
+        total.saturating_sub(1)
+    } else {
+        b.parse().ok()?
+    };
+    if start >= total || end < start {
+        return None;
+    }
+    Some((start, end.min(total - 1)))
+}
+
+async fn spawn_test_server(payload: Arc<Vec<u8>>) -> (String, tokio::task::JoinHandle<()>) {
+    let p1 = payload.clone();
+    let p2 = payload.clone();
+    let p3 = payload.clone();
+    let p4 = payload.clone();
+
+    let app = Router::new()
+        .route(
+            "/file.bin",
+            any(move |method: Method, headers: HeaderMap| {
+                let data = p1.clone();
+                async move {
+                    let total = data.len();
+                    if method == Method::HEAD {
+                        return Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_LENGTH, total.to_string())
+                            .header(header::ACCEPT_RANGES, "bytes")
+                            .header(header::ETAG, "\"test-v1\"")
+                            .header(
+                                header::CONTENT_DISPOSITION,
+                                "attachment; filename=\"bundle.bin\"",
+                            )
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    serve_ranged(&data, &headers, None)
+                }
+            }),
+        )
+        .route(
+            "/no-head.bin",
+            any(move |method: Method, headers: HeaderMap| {
+                let data = p2.clone();
+                async move {
+                    if method == Method::HEAD {
+                        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+                    }
+                    serve_ranged(&data, &headers, None)
+                }
+            }),
+        )
+        .route(
+            "/stream.bin",
+            any(move |method: Method| {
+                let data = p3.clone();
+                async move {
+                    if method == Method::HEAD {
+                        return StatusCode::OK.into_response();
+                    }
+                    // No Content-Length, ignores Range
+                    let chunks: Vec<Result<Vec<u8>, std::io::Error>> = data
+                        .chunks(64 * 1024)
+                        .map(|c| Ok(c.to_vec()))
+                        .collect();
+                    let stream = futures_util::stream::iter(chunks);
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/octet-stream")
+                        .body(Body::from_stream(stream))
+                        .unwrap()
+                }
+            }),
+        )
+        .route(
+            "/slow.bin",
+            any(move |method: Method, headers: HeaderMap, Query(q): Query<HashMap<String, String>>| {
+                let data = p4.clone();
+                async move {
+                    let delay_ms: u64 = q
+                        .get("delay")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(20);
+                    let total = data.len();
+                    if method == Method::HEAD {
+                        return Response::builder()
+                            .status(StatusCode::OK)
+                            .header(header::CONTENT_LENGTH, total.to_string())
+                            .header(header::ACCEPT_RANGES, "bytes")
+                            .body(Body::empty())
+                            .unwrap();
+                    }
+                    serve_ranged(&data, &headers, Some(delay_ms))
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
+fn serve_ranged(data: &[u8], headers: &HeaderMap, delay_ms: Option<u64>) -> Response {
+    let total = data.len();
+    let (start, end, status) = if let Some(hv) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        match parse_range(hv, total) {
+            Some((s, e)) => (s, e, StatusCode::PARTIAL_CONTENT),
+            None => return StatusCode::RANGE_NOT_SATISFIABLE.into_response(),
+        }
+    } else {
+        (0, total - 1, StatusCode::OK)
+    };
+
+    let slice = data[start..=end].to_vec();
+    let content_len = slice.len();
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_LENGTH, content_len.to_string())
+        .header(header::ACCEPT_RANGES, "bytes");
+
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+
+    if let Some(ms) = delay_ms {
+        let chunks: Vec<Vec<u8>> = slice.chunks(32 * 1024).map(|c| c.to_vec()).collect();
+        let stream = futures_util::stream::unfold(chunks.into_iter(), move |mut iter| async move {
+            let chunk = iter.next()?;
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            Some((Ok::<Vec<u8>, std::io::Error>(chunk), iter))
+        });
+        builder.body(Body::from_stream(stream)).unwrap()
+    } else {
+        builder.body(Body::from(slice)).unwrap()
+    }
+}
+
+async fn wait_for_status(engine: &DownloadEngine, id: &str, expected: TaskStatus) -> DownloadTask {
+    for _ in 0..200 {
+        if let Some(t) = engine.get_task(id).await {
+            if t.status == expected {
+                return t;
+            }
+            if t.status == TaskStatus::Error && expected != TaskStatus::Error {
+                panic!("task failed unexpectedly: {:?}", t.error);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for status {expected:?}");
+}
+
+#[test]
+fn filename_sanitization_and_content_disposition() {
+    assert_eq!(
+        parse_content_disposition("attachment; filename*=UTF-8''%E6%B5%8B%E8%AF%95%20file.zip"),
+        Some("测试 file.zip".to_string())
+    );
+    assert_eq!(
+        parse_content_disposition("attachment; filename=\"hello.tar.gz\""),
+        Some("hello.tar.gz".to_string())
+    );
+    assert_eq!(sanitize_filename("../../evil/..\\name:1?.bin"), "name_1_.bin");
+    assert_eq!(sanitize_filename("CON.txt"), "_CON.txt");
+    assert_eq!(sanitize_filename("..."), "download");
+}
+
+#[tokio::test]
+async fn multi_segment_download_matches_sha256() {
+    let payload = Arc::new(make_payload(3 * 1024 * 1024));
+    let expected_hash = sha256_hex(&payload);
+    let (base_url, server) = spawn_test_server(payload).await;
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    settings.segments = 8;
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/file.bin"),
+            filename: None,
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(task.filename, "bundle.bin");
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(bytes.len(), 3 * 1024 * 1024);
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn no_head_range_fallback_matches_sha256() {
+    let payload = Arc::new(make_payload(2 * 1024 * 1024));
+    let expected_hash = sha256_hex(&payload);
+    let (base_url, server) = spawn_test_server(payload).await;
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/no-head.bin"),
+            filename: None,
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    assert!(task.supports_range);
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn streaming_fallback_without_range_or_length() {
+    let payload = Arc::new(make_payload(512 * 1024 + 12345));
+    let expected_hash = sha256_hex(&payload);
+    let (base_url, server) = spawn_test_server(payload).await;
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/stream.bin"),
+            filename: Some("stream-out.bin".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    assert!(!task.supports_range);
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn pause_and_resume_preserves_integrity() {
+    let payload = Arc::new(make_payload(2 * 1024 * 1024));
+    let expected_hash = sha256_hex(&payload);
+    let (base_url, server) = spawn_test_server(payload).await;
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    settings.segments = 4;
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("{base_url}/slow.bin?delay=25"),
+            filename: None,
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    engine.pause_task(&task.id).await.unwrap();
+    let paused = wait_for_status(&engine, &task.id, TaskStatus::Paused).await;
+    assert!(!paused.segments.is_empty());
+
+    // Wait briefly to confirm workers exited cleanly before resuming
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    engine.resume_task(&task.id).await.unwrap();
+
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn speed_limiter_throttles_throughput() {
+    let limiter = SpeedLimiter::new(200 * 1024); // 200 KB/s
+    let cancel = CancellationToken::new();
+    let start = Instant::now();
+    // Consume 150 KB after filling initial burst (50 KB burst = 0.25s * 200KB/s)
+    limiter.consume(50 * 1024, &cancel).await;
+    limiter.consume(100 * 1024, &cancel).await;
+    let elapsed = start.elapsed();
+    assert!(elapsed >= Duration::from_millis(350), "elapsed was {elapsed:?}");
+}
