@@ -1,12 +1,53 @@
 const BRIDGE_BASE = "http://127.0.0.1:17890";
 const CLIENT_HEADER = { "X-Carbon-Client": "extension" };
 
+const isZh = (chrome.i18n.getUILanguage?.() || navigator.language || "")
+  .toLowerCase()
+  .startsWith("zh");
+
+const t = isZh
+  ? {
+      tasks: "下载",
+      media: "视频",
+      empty: "空闲",
+      noMedia: "未检测到视频",
+      offline: "未启动",
+      download: "下载",
+      sent: "已添加",
+      paused: "已暂停",
+      failed: "失败",
+      open: "打开",
+    }
+  : {
+      tasks: "Tasks",
+      media: "Media",
+      empty: "Idle",
+      noMedia: "No media",
+      offline: "Offline",
+      download: "Get",
+      sent: "Added",
+      paused: "Paused",
+      failed: "Failed",
+      open: "Open",
+    };
+
 const listEl = document.getElementById("list");
 const toggleBtn = document.getElementById("toggle-btn");
 const openBtn = document.getElementById("open-btn");
+const tabTasksBtn = document.getElementById("tab-tasks");
+const tabMediaBtn = document.getElementById("tab-media");
+const tabMediaLabel = document.getElementById("tab-media-label");
+const mediaCountEl = document.getElementById("media-count");
+
+tabTasksBtn.textContent = t.tasks;
+tabMediaLabel.textContent = t.media;
+openBtn.title = t.open;
+
+let activeTab = "tasks";
+let mediaItems = [];
 
 function formatBytes(bytes) {
-  if (bytes === null || bytes === undefined || bytes < 0) return "—";
+  if (!bytes || bytes <= 0) return "";
   if (bytes < 1024) return `${Math.round(bytes)} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let val = bytes / 1024;
@@ -39,18 +80,11 @@ async function fetchJson(path, options = {}, timeoutMs = 800) {
   }
 }
 
-function makeEmpty(offline) {
+function makeEmpty(label) {
   listEl.innerHTML = "";
   const div = document.createElement("div");
   div.className = "empty";
-  if (offline) {
-    div.innerHTML =
-      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5 5l14 14"/></svg>';
-  } else {
-    const dot = document.createElement("span");
-    dot.className = "dot";
-    div.appendChild(dot);
-  }
+  div.textContent = label;
   listEl.appendChild(div);
 }
 
@@ -62,20 +96,20 @@ function makeControlIcon(isPaused) {
 
 function renderTasks(tasks) {
   if (!tasks || tasks.length === 0) {
-    makeEmpty(false);
+    makeEmpty(t.empty);
     return;
   }
 
   listEl.innerHTML = "";
   for (const task of tasks.slice(0, 6)) {
-    const card = document.createElement("div");
-    card.className = "card";
+    const row = document.createElement("div");
+    row.className = "row";
 
     const main = document.createElement("div");
-    main.className = "card-main";
+    main.className = "row-main";
 
     const top = document.createElement("div");
-    top.className = "card-top";
+    top.className = "row-top";
 
     const name = document.createElement("span");
     name.className = "name";
@@ -83,24 +117,20 @@ function renderTasks(tasks) {
     name.title = task.filename;
     top.appendChild(name);
 
+    const metric = document.createElement("span");
+    metric.className = "metric";
     if (task.status === "downloading") {
-      const metric = document.createElement("span");
       metric.className = "metric active";
       metric.textContent = formatSpeed(task.speed);
-      top.appendChild(metric);
     } else if (task.status === "completed") {
-      const metric = document.createElement("span");
-      metric.className = "metric";
       metric.textContent = formatBytes(task.totalSize ?? task.downloaded);
-      top.appendChild(metric);
+    } else if (task.status === "paused") {
+      metric.textContent = t.paused;
     } else if (task.status === "error") {
-      const metric = document.createElement("span");
       metric.className = "metric error";
-      metric.innerHTML =
-        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>';
-      top.appendChild(metric);
+      metric.textContent = t.failed;
     }
-
+    top.appendChild(metric);
     main.appendChild(top);
 
     if (task.status !== "completed") {
@@ -123,7 +153,7 @@ function renderTasks(tasks) {
       main.appendChild(track);
     }
 
-    card.appendChild(main);
+    row.appendChild(main);
 
     if (
       task.status === "downloading" ||
@@ -146,21 +176,142 @@ function renderTasks(tasks) {
           // ignore
         }
       });
-      card.appendChild(btn);
+      row.appendChild(btn);
     }
 
-    listEl.appendChild(card);
+    listEl.appendChild(row);
+  }
+}
+
+function renderMedia() {
+  if (!mediaItems || mediaItems.length === 0) {
+    makeEmpty(t.noMedia);
+    return;
+  }
+
+  listEl.innerHTML = "";
+  for (const item of mediaItems) {
+    const row = document.createElement("div");
+    row.className = "row";
+
+    const main = document.createElement("div");
+    main.className = "row-main";
+
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = item.title || item.filename || item.format;
+    name.title = item.url;
+    main.appendChild(name);
+
+    const meta = document.createElement("div");
+    meta.className = "row-meta";
+
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = item.quality ? `${item.format} ${item.quality}` : item.format;
+    meta.appendChild(tag);
+
+    if (item.size > 0) {
+      const sz = document.createElement("span");
+      sz.className = "metric";
+      sz.textContent = formatBytes(item.size);
+      meta.appendChild(sz);
+    }
+
+    main.appendChild(meta);
+    row.appendChild(main);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "dl-btn";
+    btn.textContent = t.download;
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      chrome.runtime.sendMessage({ type: "grabMedia", item }, (resp) => {
+        if (resp?.ok) {
+          btn.textContent = t.sent;
+          btn.className = "dl-btn done";
+        } else {
+          btn.disabled = false;
+        }
+      });
+    });
+    row.appendChild(btn);
+
+    listEl.appendChild(row);
   }
 }
 
 async function loadTasks() {
+  if (activeTab !== "tasks") return;
   try {
     const tasks = await fetchJson("/v1/tasks", { method: "GET" }, 800);
     renderTasks(tasks);
   } catch {
-    makeEmpty(true);
+    makeEmpty(t.offline);
   }
 }
+
+function updateMediaBadge() {
+  if (mediaItems.length > 0) {
+    mediaCountEl.textContent = String(mediaItems.length);
+    mediaCountEl.classList.remove("hidden");
+  } else {
+    mediaCountEl.classList.add("hidden");
+  }
+}
+
+async function scanActiveTabMedia() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return;
+
+    const merged = new Map();
+
+    // 1. Sniffed network streams from background
+    const sniffed = await new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: "getTabMedia", tabId: tab.id }, (r) => {
+        void chrome.runtime.lastError;
+        resolve(r?.items || []);
+      });
+    });
+    for (const it of sniffed) merged.set(it.url, it);
+
+    // 2. On-demand DOM & player extraction from content script
+    const domItems = await new Promise((resolve) => {
+      chrome.tabs.sendMessage(tab.id, { type: "scanPageMedia" }, (r) => {
+        void chrome.runtime.lastError;
+        resolve(r?.items || []);
+      });
+    });
+    for (const it of domItems) {
+      if (!merged.has(it.url)) merged.set(it.url, it);
+    }
+
+    mediaItems = Array.from(merged.values());
+    updateMediaBadge();
+    if (activeTab === "media") {
+      renderMedia();
+    }
+  } catch {
+    // ignore restricted pages
+  }
+}
+
+function switchTab(next) {
+  activeTab = next;
+  tabTasksBtn.classList.toggle("active", next === "tasks");
+  tabMediaBtn.classList.toggle("active", next === "media");
+  if (next === "tasks") {
+    void loadTasks();
+  } else {
+    renderMedia();
+    void scanActiveTabMedia();
+  }
+}
+
+tabTasksBtn.addEventListener("click", () => switchTab("tasks"));
+tabMediaBtn.addEventListener("click", () => switchTab("media"));
 
 chrome.storage.local.get({ enabled: true }, (data) => {
   toggleBtn.setAttribute("aria-checked", data.enabled !== false ? "true" : "false");
@@ -182,8 +333,11 @@ openBtn.addEventListener("click", async () => {
 });
 
 void loadTasks();
+void scanActiveTabMedia();
 chrome.runtime.sendMessage({ type: "refresh" }, () => {
   void chrome.runtime.lastError;
 });
-const poll = setInterval(() => void loadTasks(), 1000);
+const poll = setInterval(() => {
+  if (activeTab === "tasks") void loadTasks();
+}, 1000);
 window.addEventListener("unload", () => clearInterval(poll));
