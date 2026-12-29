@@ -248,15 +248,85 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
-fn setup_tray(app: &AppHandle, engine: DownloadEngine) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Show Carbon", true, None::<&str>)?;
-    let pause_all_item = MenuItem::with_id(app, "pause_all", "Pause All", true, None::<&str>)?;
-    let resume_all_item = MenuItem::with_id(app, "resume_all", "Resume All", true, None::<&str>)?;
+fn detect_system_is_zh() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+        }
+        let mut buf = [0u16; 85];
+        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 1 {
+            let locale = String::from_utf16_lossy(&buf[..(len as usize - 1)]);
+            return locale.to_ascii_lowercase().starts_with("zh");
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_ascii_lowercase().starts_with("zh");
+                }
+            }
+        }
+        if let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if let Some(first) = text
+                    .lines()
+                    .map(|l| l.trim().trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')'))
+                    .find(|l| !l.is_empty())
+                {
+                    return first.to_ascii_lowercase().starts_with("zh");
+                }
+            }
+        }
+        false
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_ascii_lowercase().starts_with("zh");
+                }
+            }
+        }
+        false
+    }
+}
+
+pub fn resolve_tray_is_zh(lang_pref: &str) -> bool {
+    match lang_pref {
+        "zh" => true,
+        "en" => false,
+        _ => detect_system_is_zh(),
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, lang_pref: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    let is_zh = resolve_tray_is_zh(lang_pref);
+    let (show_lbl, pause_lbl, resume_lbl, quit_lbl) = if is_zh {
+        ("显示 Carbon", "全部暂停", "全部继续", "退出")
+    } else {
+        ("Show Carbon", "Pause All", "Resume All", "Quit")
+    };
+    let show_item = MenuItem::with_id(app, "show", show_lbl, true, None::<&str>)?;
+    let pause_all_item = MenuItem::with_id(app, "pause_all", pause_lbl, true, None::<&str>)?;
+    let resume_all_item = MenuItem::with_id(app, "resume_all", resume_lbl, true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
 
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &show_item,
@@ -266,7 +336,19 @@ fn setup_tray(app: &AppHandle, engine: DownloadEngine) -> tauri::Result<()> {
             &sep2,
             &quit_item,
         ],
-    )?;
+    )
+}
+
+pub fn update_tray_language(app: &AppHandle, lang_pref: &str) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        if let Ok(menu) = build_tray_menu(app, lang_pref) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn setup_tray(app: &AppHandle, engine: DownloadEngine, lang_pref: &str) -> tauri::Result<()> {
+    let menu = build_tray_menu(app, lang_pref)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -352,7 +434,7 @@ pub fn run() {
                 bridge,
             });
 
-            let _ = setup_tray(&handle, engine.clone());
+            let _ = setup_tray(&handle, engine.clone(), &initial_settings.language);
 
             #[cfg(target_os = "macos")]
             if let Some(win) = app.get_webview_window("main") {
@@ -436,4 +518,15 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Carbon");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_tray_is_zh;
+
+    #[test]
+    fn tray_language_preference_resolution() {
+        assert!(resolve_tray_is_zh("zh"));
+        assert!(!resolve_tray_is_zh("en"));
+    }
 }

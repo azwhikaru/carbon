@@ -180,6 +180,7 @@ export function DownloadList({
       <Menu
         open={menuOpen && menuAnchor !== null}
         onClose={closeMenu}
+        autoFocus={false}
         anchorReference="anchorPosition"
         anchorPosition={
           menuAnchor

@@ -13,7 +13,7 @@ Lightweight cross-platform multi-segment downloader and Chromium browser extensi
 - Batch URL import with numeric wildcard expansion (`file_[01-10].zip`)
 - Streaming SHA-256 checksum verification
 - Dual progress visualization (`Bar` / `Grid`) and standalone animated capture window
-- Chromium MV3 extension with download capture, stream sniffing, and CRX3 packager
+- Chromium MV3 extension with download capture, stream sniffing, and CRX3/ZIP packager
 
 ## Development
 
@@ -25,7 +25,7 @@ pnpm tauri:dev
 ## Build
 
 ```bash
-pnpm test        # or: cargo test --manifest-path src-tauri/Cargo.toml --lib
+cargo test --manifest-path src-tauri/Cargo.toml --lib
 pnpm build
 pnpm tauri build
 pnpm build:crx
@@ -34,4 +34,4 @@ pnpm verify:crx
 
 ## Browser Extension
 
-Load `dist/carbon-extension` in `chrome://extensions` or `edge://extensions` (Developer mode), or install `dist/carbon-extension.crx`.
+Load `dist/carbon-extension` (or extract `dist/carbon-extension.zip`) in `chrome://extensions` or `edge://extensions` (Developer mode), or install `dist/carbon-extension.crx`.

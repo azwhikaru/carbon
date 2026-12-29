@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const srcDir = path.join(root, "extension");
 const outDir = path.join(root, "dist", "carbon-extension");
 const crxPath = path.join(root, "dist", "carbon-extension.crx");
+const zipPath = path.join(root, "dist", "carbon-extension.zip");
 const keyPath = path.join(root, "extension-key.pem");
 
 // --- CRC32 ---
@@ -198,6 +199,13 @@ function toExtensionId(crxIdBytes) {
 }
 
 function loadOrCreateKeyPair() {
+  const envKey = process.env.CRX_PRIVATE_KEY?.trim();
+  if (envKey) {
+    const privatePem = envKey.replace(/\\n/g, "\n");
+    const privateKey = crypto.createPrivateKey(privatePem);
+    const publicKey = crypto.createPublicKey(privateKey);
+    return { privateKey, publicKey };
+  }
   if (fs.existsSync(keyPath)) {
     const privatePem = fs.readFileSync(keyPath, "utf8");
     const privateKey = crypto.createPrivateKey(privatePem);
@@ -263,9 +271,11 @@ function buildCrx() {
 
   const crxBytes = Buffer.concat([preamble, header, zipBytes]);
   fs.mkdirSync(path.dirname(crxPath), { recursive: true });
+  fs.writeFileSync(zipPath, zipBytes);
   fs.writeFileSync(crxPath, crxBytes);
 
   const extId = toExtensionId(crxId);
+  console.log(`Packed ZIP: ${path.relative(root, zipPath)} (${zipBytes.length} bytes)`);
   console.log(`Packed CRX3: ${path.relative(root, crxPath)} (${crxBytes.length} bytes)`);
   console.log(`Unpacked dir: ${path.relative(root, outDir)}`);
   console.log(`Extension ID: ${extId}`);
@@ -326,7 +336,17 @@ function verifyCrx() {
     throw new Error("manifest.json is not Manifest V3");
   }
 
-  console.log(`CRX3 verification PASSED (ID: ${toExtensionId(crxId)}, v${manifest.version}, ${zipBytes.length} ZIP bytes)`);
+  if (!fs.existsSync(zipPath)) {
+    throw new Error(`Missing ZIP artifact: ${path.relative(root, zipPath)}`);
+  }
+  const standaloneZip = fs.readFileSync(zipPath);
+  const zipManifestBuf = readZipEntry(standaloneZip, "manifest.json");
+  const zipManifest = JSON.parse(zipManifestBuf.toString("utf8"));
+  if (zipManifest.manifest_version !== 3) {
+    throw new Error("ZIP manifest.json is not Manifest V3");
+  }
+
+  console.log(`CRX3 & ZIP verification PASSED (ID: ${toExtensionId(crxId)}, v${manifest.version}, ${zipBytes.length} ZIP bytes)`);
 }
 
 if (process.argv.includes("--verify")) {

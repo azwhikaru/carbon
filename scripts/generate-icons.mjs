@@ -167,6 +167,22 @@ function encodeIco(entries) {
   return Buffer.concat([header, dir, ...entries.map((e) => e.data)]);
 }
 
+function encodeIcns(entries) {
+  const chunks = [];
+  let totalLen = 8;
+  for (const { type, data } of entries) {
+    const header = Buffer.alloc(8);
+    header.write(type, 0, "ascii");
+    header.writeUInt32BE(8 + data.length, 4);
+    chunks.push(header, data);
+    totalLen += 8 + data.length;
+  }
+  const preamble = Buffer.alloc(8);
+  preamble.write("icns", 0, "ascii");
+  preamble.writeUInt32BE(totalLen, 4);
+  return Buffer.concat([preamble, ...chunks]);
+}
+
 function writeFile(relPath, content) {
   const full = path.join(root, relPath);
   fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -190,6 +206,18 @@ writeFile(
     { size: 32, data: getPng(32) },
     { size: 48, data: getPng(48) },
     { size: 256, data: getPng(256) },
+  ])
+);
+writeFile(
+  "src-tauri/icons/icon.icns",
+  encodeIcns([
+    { type: "icp4", data: getPng(16) },
+    { type: "icp5", data: getPng(32) },
+    { type: "icp6", data: getPng(64) },
+    { type: "ic07", data: getPng(128) },
+    { type: "ic08", data: getPng(256) },
+    { type: "ic09", data: getPng(512) },
+    { type: "ic10", data: getPng(1024) },
   ])
 );
 

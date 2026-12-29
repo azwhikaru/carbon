@@ -57,6 +57,14 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
         defaultProps: {
           disableRipple: true,
         },
+        styleOverrides: {
+          root: {
+            outline: "none",
+            "&:focus, &:focus-visible": {
+              outline: "none",
+            },
+          },
+        },
       },
       MuiButton: {
         styleOverrides: {
@@ -158,9 +166,14 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
               ? "0 12px 32px rgba(0,0,0,0.52)"
               : "0 12px 32px rgba(0,0,0,0.11)",
             padding: 4,
+            outline: "none",
           },
           list: {
             padding: 0,
+            outline: "none",
+            "&:focus, &:focus-visible": {
+              outline: "none",
+            },
           },
         },
       },
@@ -172,6 +185,15 @@ export function createCarbonTheme(mode: "light" | "dark"): Theme {
             padding: "4px 10px",
             fontSize: 12.5,
             gap: 8,
+            outline: "none",
+            "&:focus, &:focus-visible": {
+              outline: "none",
+            },
+            "&.Mui-focusVisible": {
+              backgroundColor: isDark
+                ? "rgba(255,255,255,0.08)"
+                : "rgba(0,0,0,0.05)",
+            },
           },
         },
       },

@@ -483,6 +483,7 @@ function ensureOverlay() {
     }
     .btn:hover { background: rgba(0, 0, 0, 0.05); }
     .btn.ok { color: #16a34a; }
+    .btn:focus, .icon-act:focus, .item:focus, button:focus-visible { outline: none; }
     .icon-act {
       display: flex;
       align-items: center;

@@ -34,7 +34,8 @@ textarea,
   cursor: text;
 }
 
-:focus:not(:focus-visible) {
+*:focus,
+*:focus-visible {
   outline: none;
 }
 

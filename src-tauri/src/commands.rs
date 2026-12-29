@@ -233,6 +233,10 @@ pub async fn update_settings(
         }
     }
 
+    if saved.language != prev.language {
+        crate::update_tray_language(&app, &saved.language);
+    }
+
     let _ = app.emit("settings:updated", &saved);
     Ok(saved)
 }
