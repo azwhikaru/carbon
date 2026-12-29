@@ -291,11 +291,9 @@ function ensureOverlay() {
     .wrap {
       position: fixed;
       top: 0;
-      left: 0;
+      right: 0;
+      left: auto;
       display: none;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 6px;
       pointer-events: auto;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
       user-select: none;
@@ -304,7 +302,7 @@ function ensureOverlay() {
       transition: opacity 150ms ease, transform 150ms ease;
     }
     .wrap.show {
-      display: flex;
+      display: block;
       opacity: 1;
       transform: translateY(0);
     }
@@ -367,6 +365,11 @@ function ensureOverlay() {
       border-left: 1px solid rgba(0, 0, 0, 0.07);
     }
     .menu {
+      position: absolute;
+      top: 36px;
+      right: 0;
+      left: auto;
+      z-index: 2;
       display: none;
       flex-direction: column;
       min-width: 196px;
@@ -382,6 +385,8 @@ function ensureOverlay() {
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
     }
     .menu.open { display: flex; }
+    .menu.flip-up { top: auto; bottom: 36px; }
+    .menu.flip-left { right: auto; left: 0; }
     .item {
       display: flex;
       align-items: center;
@@ -642,11 +647,15 @@ function positionOverlay() {
     hideOverlay(false);
     return;
   }
-  const pillW = pillEl.offsetWidth || 120;
   const top = Math.max(8, Math.min(window.innerHeight - 42, rect.top + 10));
-  const left = Math.max(8, Math.min(window.innerWidth - pillW - 8, rect.right - pillW - 10));
+  const right = Math.max(8, Math.min(window.innerWidth - 130, window.innerWidth - rect.right + 10));
   pillEl.style.top = `${Math.round(top)}px`;
-  pillEl.style.left = `${Math.round(left)}px`;
+  pillEl.style.right = `${Math.round(right)}px`;
+  pillEl.style.left = "auto";
+  if (menuEl) {
+    menuEl.classList.toggle("flip-up", top + 260 > window.innerHeight);
+    menuEl.classList.toggle("flip-left", window.innerWidth - right < 270);
+  }
 }
 
 function showForVideo(video) {
