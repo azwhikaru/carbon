@@ -39,7 +39,7 @@ function encodePngRgba(size, rgba) {
   const stride = size * 4;
   const raw = Buffer.alloc((stride + 1) * size);
   for (let y = 0; y < size; y++) {
-    raw[y * (stride + 1)] = 0; // no filter
+    raw[y * (stride + 1)] = 0;
     rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
   }
   const idat = zlib.deflateSync(raw, { level: 9 });
@@ -60,16 +60,6 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
-// Signed distance to rounded rectangle centered at (0,0)
-function sdRoundedBox(px, py, bx, by, r) {
-  const qx = Math.abs(px) - bx + r;
-  const qy = Math.abs(py) - by + r;
-  const ox = Math.max(qx, 0);
-  const oy = Math.max(qy, 0);
-  return Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - r;
-}
-
-// Signed distance to line segment from (ax, ay) to (bx, by)
 function sdSegment(px, py, ax, ay, bx, by) {
   const pax = px - ax;
   const pay = py - ay;
@@ -79,64 +69,71 @@ function sdSegment(px, py, ax, ay, bx, by) {
   return Math.hypot(pax - bax * h, pay - bay * h);
 }
 
+// Backgroundless flat Graphene-style hexagonal Carbon lattice mark (#737B84)
 function renderCarbonIcon(size) {
   const rgba = Buffer.alloc(size * size * 4);
-  const samples = size <= 32 ? 4 : 2;
+  const samples = size <= 64 ? 4 : 2;
   const invS = 1 / samples;
-  const aa = 0.018;
+  const aa = Math.max(0.004, 0.7 / size);
+
+  const fgR = 0x73;
+  const fgG = 0x7b;
+  const fgB = 0x84;
+
+  const isTiny = size <= 24;
+  const R = 0.235;
+  const R_OUT = 0.415;
+  const ringBondHalf = isTiny ? 0.030 : 0.022;
+  const outBondHalf = isTiny ? 0.028 : 0.020;
+  const nodeR = isTiny ? 0.068 : 0.056;
+  const tipR = isTiny ? 0.052 : 0.042;
+
+  const verts = [];
+  const tips = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (-Math.PI / 2) + (i * Math.PI) / 3;
+    const cx = Math.cos(angle);
+    const cy = Math.sin(angle);
+    verts.push([cx * R, cy * R]);
+    tips.push([cx * R_OUT, cy * R_OUT]);
+  }
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let rAcc = 0;
-      let gAcc = 0;
-      let bAcc = 0;
       let aAcc = 0;
 
       for (let sy = 0; sy < samples; sy++) {
         for (let sx = 0; sx < samples; sx++) {
-          // Normalized coords in [-0.5, 0.5]
           const u = (x + (sx + 0.5) * invS) / size - 0.5;
           const v = (y + (sy + 0.5) * invS) / size - 0.5;
 
-          const bgDist = sdRoundedBox(u, v, 0.45, 0.45, 0.145);
-          const bgAlpha = 1 - smoothstep(-aa, aa, bgDist);
+          let minDist = Infinity;
 
-          if (bgAlpha <= 0) continue;
+          for (let i = 0; i < 6; i++) {
+            const [ax, ay] = verts[i];
+            const [bx, by] = verts[(i + 1) % 6];
+            const [ox, oy] = tips[i];
 
-          // Subtle vertical monochrome gradient on deep charcoal squircle
-          const grad = clamp01(0.5 - v);
-          let cr = 24 + grad * 10; // #18181b -> #222226
-          let cg = 24 + grad * 10;
-          let cb = 27 + grad * 11;
+            const dEdge = sdSegment(u, v, ax, ay, bx, by) - ringBondHalf;
+            const dRadial = sdSegment(u, v, ax, ay, ox, oy) - outBondHalf;
+            const dNode = Math.hypot(u - ax, v - ay) - nodeR;
+            const dTip = Math.hypot(u - ox, v - oy) - tipR;
 
-          // Crisp geometric downward arrow + base tray mark
-          const dShaft = sdSegment(u, v, 0, -0.22, 0, 0.105) - 0.044;
-          const dLeft = sdSegment(u, v, -0.165, -0.02, 0, 0.145) - 0.041;
-          const dRight = sdSegment(u, v, 0.165, -0.02, 0, 0.145) - 0.041;
-          const dBase = sdSegment(u, v, -0.21, 0.255, 0.21, 0.255) - 0.036;
+            const d = Math.min(dEdge, dRadial, dNode, dTip);
+            if (d < minDist) minDist = d;
+          }
 
-          const markDist = Math.min(dShaft, dLeft, dRight, dBase);
-          const markAlpha = 1 - smoothstep(-0.012, 0.012, markDist);
-
-          cr = cr * (1 - markAlpha) + 250 * markAlpha;
-          cg = cg * (1 - markAlpha) + 250 * markAlpha;
-          cb = cb * (1 - markAlpha) + 250 * markAlpha;
-
-          rAcc += cr * bgAlpha;
-          gAcc += cg * bgAlpha;
-          bAcc += cb * bgAlpha;
-          aAcc += bgAlpha;
+          aAcc += 1 - smoothstep(-aa, aa, minDist);
         }
       }
 
-      const norm = samples * samples;
-      const a = aAcc / norm;
+      const alpha = aAcc / (samples * samples);
       const idx = (y * size + x) * 4;
-      if (a > 0) {
-        rgba[idx] = Math.round(clamp01(rAcc / aAcc / 255) * 255);
-        rgba[idx + 1] = Math.round(clamp01(gAcc / aAcc / 255) * 255);
-        rgba[idx + 2] = Math.round(clamp01(bAcc / aAcc / 255) * 255);
-        rgba[idx + 3] = Math.round(clamp01(a) * 255);
+      if (alpha > 0) {
+        rgba[idx] = fgR;
+        rgba[idx + 1] = fgG;
+        rgba[idx + 2] = fgB;
+        rgba[idx + 3] = Math.round(clamp01(alpha) * 255);
       }
     }
   }
@@ -146,8 +143,8 @@ function renderCarbonIcon(size) {
 
 function encodeIco(entries) {
   const header = Buffer.alloc(6);
-  header.writeUInt16LE(0, 0); // reserved
-  header.writeUInt16LE(1, 2); // icon type
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
   header.writeUInt16LE(entries.length, 4);
 
   const dir = Buffer.alloc(16 * entries.length);
@@ -160,8 +157,8 @@ function encodeIco(entries) {
     dir[base + 1] = size >= 256 ? 0 : size;
     dir[base + 2] = 0;
     dir[base + 3] = 0;
-    dir.writeUInt16LE(1, base + 4); // planes
-    dir.writeUInt16LE(32, base + 6); // bpp
+    dir.writeUInt16LE(1, base + 4);
+    dir.writeUInt16LE(32, base + 6);
     dir.writeUInt32LE(data.length, base + 8);
     dir.writeUInt32LE(offset, base + 12);
     offset += data.length;
@@ -201,4 +198,4 @@ writeFile("extension/icons/icon32.png", getPng(32));
 writeFile("extension/icons/icon48.png", getPng(48));
 writeFile("extension/icons/icon128.png", getPng(128));
 
-console.log("Generated Carbon icons successfully.");
+console.log("Generated backgroundless Graphene-style Carbon lattice icons.");
