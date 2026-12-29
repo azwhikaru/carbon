@@ -7,6 +7,15 @@ export type TaskStatus =
 
 export type ProgressStyle = "bar" | "grid";
 export type ProxyMode = "system" | "none" | "custom";
+export type VerifyEffect = "wave" | "confetti" | "none";
+export type CategoryMethod = "extension" | "mime" | "signature";
+export type HashAlgorithm =
+  | "crc32"
+  | "md5"
+  | "sha1"
+  | "sha256"
+  | "sha384"
+  | "sha512";
 
 export interface CategoryRule {
   id: string;
@@ -96,7 +105,14 @@ export interface AppSettings {
   proxyUrl: string;
   proxyUsername: string;
   proxyPassword: string;
+  userAgent: string;
+  useBrowserHeaders: boolean;
+  verifyEffect: VerifyEffect;
   organizeByCategory: boolean;
+  classifyByExtension: boolean;
+  classifyByMime: boolean;
+  classifyBySignature: boolean;
+  categoryPriority: CategoryMethod[];
   categoryRules: CategoryRule[];
 }
 
@@ -126,3 +142,15 @@ export interface BridgeConfirmPayload {
 
 export type FilterTab = "all" | "active" | "completed";
 export type NavView = FilterTab | "settings";
+
+export interface CaptureBootstrap {
+  task: DownloadTask | null;
+  settings: AppSettings;
+  resolvedMode?: "light" | "dark";
+}
+
+declare global {
+  interface Window {
+    __CARBON_BOOTSTRAP__?: CaptureBootstrap;
+  }
+}

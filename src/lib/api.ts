@@ -6,6 +6,7 @@ import type {
   AppSettings,
   BridgeConfirmPayload,
   DownloadTask,
+  HashAlgorithm,
   ProbeResult,
   ProgressTick,
   RuntimeStatus,
@@ -32,6 +33,8 @@ export const api = {
   retryAllFailed: () => invoke<void>("retry_all_failed"),
   computeTaskSha256: (id: string) =>
     invoke<string>("compute_task_sha256", { id }),
+  computeTaskHash: (id: string, algorithm: HashAlgorithm) =>
+    invoke<string>("compute_task_hash", { id, algorithm }),
   resetCategoryRules: () => invoke<AppSettings>("reset_category_rules"),
   deleteDownload: (id: string, deleteFile: boolean) =>
     invoke<void>("delete_download", { id, deleteFile }),
@@ -79,4 +82,10 @@ export function onSettingsUpdated(
   handler: (settings: AppSettings) => void
 ): Promise<UnlistenFn> {
   return listen<AppSettings>("settings:updated", (e) => handler(e.payload));
+}
+
+export function onCaptureSwitch(
+  handler: (task: DownloadTask) => void
+): Promise<UnlistenFn> {
+  return listen<DownloadTask>("capture:switch", (e) => handler(e.payload));
 }

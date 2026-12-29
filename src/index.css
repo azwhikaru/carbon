@@ -158,3 +158,23 @@ textarea,
   stroke-dashoffset: 28;
   animation: carbon-check-draw 360ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
 }
+
+@keyframes carbon-verify-hop {
+  0% {
+    color: inherit;
+    transform: translateY(0);
+  }
+  42% {
+    color: #22c55e;
+    transform: translateY(-4.5px);
+  }
+  100% {
+    color: #22c55e;
+    transform: translateY(0);
+  }
+}
+
+.anim-verify-char {
+  display: inline-block;
+  animation: carbon-verify-hop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

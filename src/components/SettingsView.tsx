@@ -3,6 +3,8 @@ import CheckRounded from "@mui/icons-material/CheckRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import DarkModeRounded from "@mui/icons-material/DarkModeRounded";
 import FolderOpenRounded from "@mui/icons-material/FolderOpenRounded";
+import KeyboardArrowDownRounded from "@mui/icons-material/KeyboardArrowDownRounded";
+import KeyboardArrowUpRounded from "@mui/icons-material/KeyboardArrowUpRounded";
 import LaptopMacRounded from "@mui/icons-material/LaptopMacRounded";
 import LightModeRounded from "@mui/icons-material/LightModeRounded";
 import {
@@ -12,6 +14,7 @@ import {
   IconButton,
   InputBase,
   Stack,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -21,9 +24,11 @@ import { api } from "../lib/api";
 import { AppleSwitch, subtleTrackBg } from "../theme";
 import type {
   AppSettings,
+  CategoryMethod,
   CategoryRule,
   ProgressStyle,
   ProxyMode,
+  VerifyEffect,
 } from "../types";
 import { MorphSlider } from "./MorphSlider";
 
@@ -48,10 +53,11 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
   const isDark = theme.palette.mode === "dark";
   const [tab, setTab] = useState<SettingsTab>("general");
 
-  // Local draft for custom proxy fields
+  // Local draft for custom proxy & User-Agent fields
   const [proxyUrl, setProxyUrl] = useState(settings.proxyUrl);
   const [proxyUser, setProxyUser] = useState(settings.proxyUsername);
   const [proxyPass, setProxyPass] = useState(settings.proxyPassword);
+  const [userAgentDraft, setUserAgentDraft] = useState(settings.userAgent);
   const [proxyState, setProxyState] = useState<"idle" | "saved" | "error">("idle");
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [localCustomMode, setLocalCustomMode] = useState(
@@ -62,12 +68,14 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
     setProxyUrl(settings.proxyUrl);
     setProxyUser(settings.proxyUsername);
     setProxyPass(settings.proxyPassword);
+    setUserAgentDraft(settings.userAgent);
     if (settings.proxyMode === "custom") setLocalCustomMode(true);
   }, [
     settings.proxyMode,
     settings.proxyUrl,
     settings.proxyUsername,
     settings.proxyPassword,
+    settings.userAgent,
   ]);
 
   // Local draft for category editing
@@ -168,9 +176,51 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
   const tabs: { key: SettingsTab; label: string }[] = [
     { key: "general", label: dict.tabGeneral },
     { key: "categories", label: dict.tabCategories },
-    { key: "proxy", label: dict.tabProxy },
+    { key: "proxy", label: dict.tabNetwork },
     { key: "appearance", label: dict.tabAppearance },
   ];
+
+  const priorityList: CategoryMethod[] =
+    settings.categoryPriority?.length === 3
+      ? settings.categoryPriority
+      : ["extension", "mime", "signature"];
+
+  const methodLabel = (m: CategoryMethod) =>
+    m === "extension"
+      ? dict.methodExtension
+      : m === "mime"
+        ? dict.methodMime
+        : dict.methodSignature;
+
+  const methodEnabled = (m: CategoryMethod) =>
+    m === "extension"
+      ? settings.classifyByExtension
+      : m === "mime"
+        ? settings.classifyByMime
+        : settings.classifyBySignature;
+
+  const toggleMethod = (m: CategoryMethod, checked: boolean) => {
+    if (m === "extension") patch("classifyByExtension", checked);
+    else if (m === "mime") patch("classifyByMime", checked);
+    else patch("classifyBySignature", checked);
+  };
+
+  const moveMethod = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= priorityList.length) return;
+    const copy = priorityList.slice();
+    const tmp = copy[idx];
+    copy[idx] = copy[target];
+    copy[target] = tmp;
+    patch("categoryPriority", copy);
+  };
+
+  const commitUserAgent = () => {
+    const trimmed = userAgentDraft.trim();
+    if (trimmed !== settings.userAgent) {
+      patch("userAgent", trimmed);
+    }
+  };
 
   const speedLimitMb =
     settings.speedLimitBps > 0 ? Math.round(settings.speedLimitBps / MB) : 0;
@@ -419,6 +469,101 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                 transition: "opacity 140ms ease",
               }}
             >
+              {/* Priority order & toggles for extension / MIME / magic-byte signature */}
+              <Box sx={{ mb: 1.75 }}>
+                <Typography
+                  sx={{ fontSize: 11, color: "text.secondary", mb: 0.75 }}
+                >
+                  {dict.detectOrder}
+                </Typography>
+                <Stack spacing={0.5}>
+                  {priorityList.map((method, idx) => (
+                    <Box
+                      key={method}
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        height: 36,
+                        px: 1.25,
+                        borderRadius: "8px",
+                        bgcolor: subtleTrackBg(theme),
+                      }}
+                    >
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
+                        <Typography
+                          className="tabular"
+                          sx={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: "text.secondary",
+                            width: 14,
+                            textAlign: "center",
+                          }}
+                        >
+                          {idx + 1}
+                        </Typography>
+                        <Typography
+                          sx={{
+                            fontSize: 12,
+                            fontWeight: 500,
+                            color: methodEnabled(method)
+                              ? "text.primary"
+                              : "text.secondary",
+                          }}
+                        >
+                          {methodLabel(method)}
+                        </Typography>
+                      </Box>
+
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                        <Tooltip title={dict.moveUp}>
+                          <span>
+                            <IconButton
+                              aria-label={dict.moveUp}
+                              disabled={idx === 0}
+                              onClick={() => moveMethod(idx, -1)}
+                              sx={{
+                                width: 24,
+                                height: 24,
+                                color: "text.secondary",
+                              }}
+                            >
+                              <KeyboardArrowUpRounded sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                        <Tooltip title={dict.moveDown}>
+                          <span>
+                            <IconButton
+                              aria-label={dict.moveDown}
+                              disabled={idx === priorityList.length - 1}
+                              onClick={() => moveMethod(idx, 1)}
+                              sx={{
+                                width: 24,
+                                height: 24,
+                                color: "text.secondary",
+                              }}
+                            >
+                              <KeyboardArrowDownRounded sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                        <Box sx={{ pl: 0.5 }}>
+                          <AppleSwitch
+                            checked={methodEnabled(method)}
+                            onChange={(_, v) => toggleMethod(method, v)}
+                            inputProps={{ "aria-label": methodLabel(method) }}
+                          />
+                        </Box>
+                      </Box>
+                    </Box>
+                  ))}
+                </Stack>
+              </Box>
+
+              <Divider sx={{ mb: 1.25 }} />
+
               <Box
                 sx={{
                   display: "grid",
@@ -469,7 +614,7 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
             {effectiveProxyMode === "custom" && (
               <>
                 <Divider />
-                <Stack spacing={1.5} sx={{ pt: 2 }}>
+                <Stack spacing={1.5} sx={{ pt: 2, pb: 1.5 }}>
                   <Box
                     sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
                   >
@@ -609,6 +754,61 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                 </Stack>
               </>
             )}
+
+            <Divider />
+            <ToggleRow
+              label={dict.useBrowserHeaders}
+              checked={settings.useBrowserHeaders}
+              onChange={(v) => patch("useBrowserHeaders", v)}
+            />
+            <Divider />
+            <Row label={dict.userAgent}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  width: 320,
+                  height: 30,
+                  px: 1.1,
+                  gap: 0.5,
+                  borderRadius: "7px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.default",
+                }}
+              >
+                <InputBase
+                  value={userAgentDraft}
+                  placeholder="Mozilla/5.0 ..."
+                  onChange={(e) => setUserAgentDraft(e.target.value)}
+                  onBlur={commitUserAgent}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      commitUserAgent();
+                      (e.target as HTMLInputElement).blur();
+                    }
+                  }}
+                  sx={{
+                    flex: 1,
+                    bgcolor: "transparent",
+                    fontSize: 12,
+                    "& input": { p: 0 },
+                  }}
+                />
+                {userAgentDraft && (
+                  <IconButton
+                    aria-label={dict.reset}
+                    onClick={() => {
+                      setUserAgentDraft("");
+                      patch("userAgent", "");
+                    }}
+                    sx={{ width: 20, height: 20, color: "text.secondary" }}
+                  >
+                    <CloseRounded sx={{ fontSize: 13 }} />
+                  </IconButton>
+                )}
+              </Box>
+            </Row>
           </Box>
         )}
 
@@ -648,6 +848,22 @@ export function SettingsView({ settings, dict, onChange }: SettingsViewProps) {
                   { value: "en", label: "EN" },
                 ]}
                 onChange={(v) => patch("language", v as AppSettings["language"])}
+              />
+            </Row>
+            <Divider />
+
+            <Row label={dict.verifyEffect}>
+              <PillGroup
+                value={settings.verifyEffect}
+                options={[
+                  { value: "wave" as VerifyEffect, label: dict.effectWave },
+                  {
+                    value: "confetti" as VerifyEffect,
+                    label: dict.effectConfetti,
+                  },
+                  { value: "none" as VerifyEffect, label: dict.effectNone },
+                ]}
+                onChange={(v) => patch("verifyEffect", v)}
               />
             </Row>
             <Divider />

@@ -47,7 +47,7 @@ export function SpeedChart({
   const gradId = useId();
   const diskGradId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(420);
+  const [width, setWidth] = useState(444);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
