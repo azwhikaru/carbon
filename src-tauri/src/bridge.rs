@@ -224,7 +224,9 @@ struct BrowserDownloadPayload {
     referrer: Option<String>,
     cookies: Option<String>,
     user_agent: Option<String>,
+    #[allow(dead_code)]
     mime: Option<String>,
+    #[allow(dead_code)]
     file_size: Option<u64>,
 }
 
@@ -259,22 +261,9 @@ async fn handle_add_download(
     }
 
     let settings = state.engine.get_settings().await;
-    if settings.confirm_browser_downloads {
-        let confirm_id = state.insert_confirm(BridgeConfirmPayload {
-            url: trimmed.to_string(),
-            filename: payload.filename,
-            headers,
-            total_size: payload.file_size,
-            mime: payload.mime,
-        });
-        state.hooks.open_confirm_window(confirm_id.clone());
-        return (
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({ "ok": true, "confirmId": confirm_id })),
-        )
-            .into_response();
-    }
+    let auto_start = !settings.confirm_browser_downloads;
 
+    // ALWAYS insert task into the queue immediately so cancelling never loses it
     match state
         .engine
         .add_task(AddTaskRequest {
@@ -282,12 +271,16 @@ async fn handle_add_download(
             filename: payload.filename,
             save_dir: None,
             headers: Some(headers),
-            auto_start: Some(true),
+            auto_start: Some(auto_start),
         })
         .await
     {
         Ok(task) => {
-            state.hooks.open_download_window(task.id.clone());
+            if auto_start {
+                state.hooks.open_download_window(task.id.clone());
+            } else {
+                state.hooks.open_confirm_window(task.id.clone());
+            }
             (
                 StatusCode::OK,
                 Json(serde_json::json!({ "ok": true, "id": task.id })),

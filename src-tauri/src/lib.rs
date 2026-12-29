@@ -81,9 +81,9 @@ pub fn spawn_capture_window(app: &AppHandle, kind: &str, id: &str) {
     }
 
     let (width, height) = if kind == "confirm" {
-        (460.0, 268.0)
+        (480.0, 282.0)
     } else {
-        (460.0, 236.0)
+        (480.0, 254.0)
     };
 
     let url = format!("index.html?view=capture&{kind}={id}");
@@ -283,6 +283,7 @@ pub fn run() {
             commands::open_task_window,
             commands::probe_url,
             commands::add_download,
+            commands::update_and_start_task,
             commands::pause_download,
             commands::resume_download,
             commands::retry_download,

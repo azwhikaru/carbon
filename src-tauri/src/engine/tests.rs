@@ -231,8 +231,8 @@ async fn multi_segment_download_matches_sha256() {
         .await
         .unwrap();
 
-    assert_eq!(task.filename, "bundle.bin");
     let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    assert_eq!(done.filename, "bundle.bin");
     let bytes = std::fs::read(&done.file_path).unwrap();
     assert_eq!(bytes.len(), 3 * 1024 * 1024);
     assert_eq!(sha256_hex(&bytes), expected_hash);
@@ -265,8 +265,8 @@ async fn no_head_range_fallback_matches_sha256() {
         .await
         .unwrap();
 
-    assert!(task.supports_range);
     let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    assert!(done.supports_range);
     let bytes = std::fs::read(&done.file_path).unwrap();
     assert_eq!(sha256_hex(&bytes), expected_hash);
 
@@ -298,8 +298,8 @@ async fn streaming_fallback_without_range_or_length() {
         .await
         .unwrap();
 
-    assert!(!task.supports_range);
     let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    assert!(!done.supports_range);
     let bytes = std::fs::read(&done.file_path).unwrap();
     assert_eq!(sha256_hex(&bytes), expected_hash);
 
@@ -451,4 +451,127 @@ async fn custom_segment_count_clamping() {
     let clamped = engine.update_settings(over).await.unwrap();
     assert_eq!(clamped.segments, 64);
     engine.shutdown_gracefully().await;
+}
+
+#[tokio::test]
+async fn immediate_queue_and_cancel_preserves_task() {
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: "https://example.invalid/large-file.iso".to_string(),
+            filename: Some("large-file.iso".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(false),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(task.status, TaskStatus::Paused);
+    let all = engine.list_tasks().await;
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].id, task.id);
+
+    engine.shutdown_gracefully().await;
+}
+
+#[tokio::test]
+async fn hls_master_and_media_download_matches_sha256() {
+    let seg_count = 6usize;
+    let segments: Arc<Vec<Vec<u8>>> = Arc::new(
+        (0..seg_count)
+            .map(|i| {
+                let mut d = make_payload(16 * 1024);
+                d[0] = i as u8;
+                d
+            })
+            .collect(),
+    );
+    let mut expected = Vec::new();
+    for s in segments.iter() {
+        expected.extend_from_slice(s);
+    }
+    let expected_hash = sha256_hex(&expected);
+
+    let segs_route = segments.clone();
+    let app = Router::new()
+        .route(
+            "/master.m3u8",
+            any(|| async {
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                    .body(Body::from(
+                        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2400000\nplaylist.m3u8\n",
+                    ))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/playlist.m3u8",
+            any(move || async move {
+                let mut body = String::from("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+                for i in 0..seg_count {
+                    body.push_str(&format!("#EXTINF:4.0,\nseg/{i}.ts\n"));
+                }
+                body.push_str("#EXT-X-ENDLIST\n");
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                    .body(Body::from(body))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/seg/{name}",
+            any(move |axum::extract::Path(name): axum::extract::Path<String>| {
+                let data = segs_route.clone();
+                async move {
+                    let idx: usize = name.trim_end_matches(".ts").parse().unwrap();
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "video/mp2t")
+                        .body(Body::from(data[idx].clone()))
+                        .unwrap()
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut settings = engine.get_settings().await;
+    settings.download_dir = tmp.path().join("dl").to_string_lossy().to_string();
+    engine.update_settings(settings).await.unwrap();
+
+    let task = engine
+        .add_task(AddTaskRequest {
+            url: format!("http://{addr}/master.m3u8"),
+            filename: Some("clip.ts".to_string()),
+            save_dir: None,
+            headers: None,
+            auto_start: Some(true),
+        })
+        .await
+        .unwrap();
+
+    let done = wait_for_status(&engine, &task.id, TaskStatus::Completed).await;
+    let bytes = std::fs::read(&done.file_path).unwrap();
+    assert_eq!(bytes.len(), expected.len());
+    assert_eq!(sha256_hex(&bytes), expected_hash);
+
+    engine.shutdown_gracefully().await;
+    server.abort();
 }

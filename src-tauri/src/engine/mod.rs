@@ -1,4 +1,6 @@
+pub mod hls;
 pub mod limiter;
+pub mod media;
 pub mod probe;
 pub mod worker;
 pub mod writer;
@@ -6,8 +8,10 @@ pub mod writer;
 #[cfg(test)]
 mod tests;
 
+use crate::engine::hls::{is_hls_url_or_mime, run_hls_download};
 use crate::engine::limiter::{SpeedLimiter, SpeedMeter};
-use crate::engine::probe::{probe_url, sanitize_filename, sanitize_headers};
+use crate::engine::media::{is_video_page_url, resolve_media_url};
+use crate::engine::probe::{filename_from_url, probe_url, sanitize_filename, sanitize_headers};
 use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
 use crate::engine::writer::unique_file_path;
 use crate::models::{
@@ -18,6 +22,7 @@ use reqwest::Client;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
@@ -376,6 +381,10 @@ impl DownloadEngine {
         if trimmed_url.is_empty() {
             return Err("URL is required".to_string());
         }
+        let parsed = url::Url::parse(&trimmed_url).map_err(|e| format!("Invalid URL: {e}"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("Unsupported URL scheme".to_string());
+        }
 
         let headers = req
             .headers
@@ -383,17 +392,22 @@ impl DownloadEngine {
             .map(sanitize_headers)
             .unwrap_or_default();
 
-        let client = self.http_client().await;
-        let probe = probe_url(&client, &trimmed_url, &headers).await?;
-
         let settings = self.get_settings().await;
+        let has_override_name = req
+            .filename
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some();
+
         let desired_name = req
             .filename
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(sanitize_filename)
-            .unwrap_or(probe.filename);
+            .or_else(|| filename_from_url(&trimmed_url).map(|n| sanitize_filename(&n)))
+            .unwrap_or_else(|| "download".to_string());
 
         let explicit_dir = req
             .save_dir
@@ -409,9 +423,13 @@ impl DownloadEngine {
         };
         let save_dir = save_path.to_string_lossy().to_string();
 
-        fs::create_dir_all(&save_path).map_err(|e| format!("Directory error: {e}"))?;
+        let _ = fs::create_dir_all(&save_path);
 
-        let final_path = unique_file_path(&save_path, &desired_name);
+        let final_path = if has_override_name {
+            unique_file_path(&save_path, &desired_name)
+        } else {
+            save_path.join(&desired_name)
+        };
         let final_name = final_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -421,15 +439,16 @@ impl DownloadEngine {
         let temp_path = save_path.join(format!(".{id}.carbonpart"));
         let auto_start = req.auto_start.unwrap_or(true);
 
+        // Insert into queue IMMEDIATELY so task always appears in the list even if cancelled/paused early
         let task = DownloadTask {
             id: id.clone(),
-            url: trimmed_url,
-            final_url: probe.final_url,
+            url: trimmed_url.clone(),
+            final_url: trimmed_url,
             filename: final_name,
             save_dir,
             file_path: final_path.to_string_lossy().to_string(),
             temp_path: temp_path.to_string_lossy().to_string(),
-            total_size: probe.total_size,
+            total_size: None,
             downloaded: 0,
             speed: 0,
             eta: None,
@@ -438,15 +457,16 @@ impl DownloadEngine {
             } else {
                 TaskStatus::Paused
             },
-            supports_range: probe.supports_range,
-            etag: probe.etag,
-            last_modified: probe.last_modified,
-            mime: probe.mime,
+            supports_range: false,
+            etag: None,
+            last_modified: None,
+            mime: None,
             headers,
             segments: Vec::new(),
             error: None,
             created_at: now_millis(),
             completed_at: None,
+            filename_locked: has_override_name,
         };
 
         {
@@ -463,6 +483,59 @@ impl DownloadEngine {
         }
 
         Ok(self.get_task(&id).await.unwrap_or(task))
+    }
+
+    pub async fn update_and_start_task(
+        &self,
+        id: &str,
+        filename: Option<String>,
+        save_dir: Option<String>,
+    ) -> Result<DownloadTask, String> {
+        let updated = {
+            let mut st = self.inner.state.write().await;
+            let settings = st.settings.clone();
+            let task = st
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| "Task not found".to_string())?;
+
+            let name = filename
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(sanitize_filename)
+                .unwrap_or_else(|| task.filename.clone());
+            if filename.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_some() {
+                task.filename_locked = true;
+            }
+
+            let dir_path = match save_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(d) if Path::new(d) != Path::new(&settings.download_dir) => PathBuf::from(d),
+                _ => resolve_category_dir(Path::new(&settings.download_dir), &name, &settings),
+            };
+            let _ = fs::create_dir_all(&dir_path);
+
+            let final_path = unique_file_path(&dir_path, &name);
+            task.filename = final_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or(name);
+            task.save_dir = dir_path.to_string_lossy().to_string();
+            task.file_path = final_path.to_string_lossy().to_string();
+            task.temp_path = dir_path
+                .join(format!(".{}.carbonpart", task.id))
+                .to_string_lossy()
+                .to_string();
+            task.status = TaskStatus::Queued;
+            task.error = None;
+            task.clone()
+        };
+
+        self.persist_now().await;
+        self.inner.sink.on_task_updated(updated.clone());
+        self.schedule().await;
+        Ok(self.get_task(id).await.unwrap_or(updated))
     }
 
     pub async fn pause_task(&self, id: &str) -> Result<(), String> {
@@ -701,7 +774,7 @@ impl DownloadEngine {
 
     fn spawn_worker(
         &self,
-        task: DownloadTask,
+        mut task: DownloadTask,
         segs_cfg: usize,
         cancel: CancellationToken,
         progress: SharedProgress,
@@ -712,15 +785,45 @@ impl DownloadEngine {
 
         tokio::spawn(async move {
             let client = engine.http_client().await;
-            let outcome = run_download(
-                client,
-                task,
-                segs_cfg,
-                limiter,
-                cancel,
-                progress.clone(),
-            )
-            .await;
+            let settings = engine.get_settings().await;
+
+            // Step 1: Deferred media extraction & probe inside worker so enqueue is instant
+            let outcome = if task.total_size.is_none()
+                && task.downloaded == 0
+                && task.segments.is_empty()
+            {
+                let mut resolved_name_hint: Option<String> = None;
+                if is_video_page_url(&task.url) && !is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
+                    let media_res = tokio::select! {
+                        _ = cancel.cancelled() => None,
+                        r = resolve_media_url(&client, &task.url, &task.headers, &settings) => r,
+                    };
+                    if cancel.is_cancelled() {
+                        RunOutcome::Paused
+                    } else {
+                        if let Some(media) = media_res {
+                            task.final_url = media.direct_url;
+                            task.headers = media.headers;
+                            resolved_name_hint = media.filename;
+                        }
+                        if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
+                            engine.apply_hls_meta(&mut task, resolved_name_hint.as_deref(), &settings).await;
+                            run_hls_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
+                        } else {
+                            engine.probe_and_run(client, task, resolved_name_hint.as_deref(), segs_cfg, limiter, cancel, progress.clone()).await
+                        }
+                    }
+                } else if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
+                    engine.apply_hls_meta(&mut task, None, &settings).await;
+                    run_hls_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
+                } else {
+                    engine.probe_and_run(client, task, None, segs_cfg, limiter, cancel, progress.clone()).await
+                }
+            } else if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
+                run_hls_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
+            } else {
+                run_download(client, task, segs_cfg, limiter, cancel, progress.clone()).await
+            };
 
             let (dl, total, segs) = progress.snapshot();
             let updated = {
@@ -770,6 +873,143 @@ impl DownloadEngine {
             }
             engine.schedule().await;
         });
+    }
+
+    async fn apply_hls_meta(
+        &self,
+        task: &mut DownloadTask,
+        name_hint: Option<&str>,
+        settings: &AppSettings,
+    ) {
+        if let Some(hint) = name_hint {
+            let cleaned = sanitize_filename(hint);
+            let dir = resolve_category_dir(Path::new(&settings.download_dir), &cleaned, settings);
+            let _ = fs::create_dir_all(&dir);
+            let final_path = unique_file_path(&dir, &cleaned);
+            task.filename = final_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or(cleaned);
+            task.save_dir = dir.to_string_lossy().to_string();
+            task.file_path = final_path.to_string_lossy().to_string();
+            task.temp_path = dir
+                .join(format!(".{}.carbonpart", task.id))
+                .to_string_lossy()
+                .to_string();
+        }
+        let updated = {
+            let mut st = self.inner.state.write().await;
+            if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task.id) {
+                t.final_url = task.final_url.clone();
+                t.filename = task.filename.clone();
+                t.save_dir = task.save_dir.clone();
+                t.file_path = task.file_path.clone();
+                t.temp_path = task.temp_path.clone();
+                t.headers = task.headers.clone();
+                Some(t.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(u) = updated {
+            self.inner.sink.on_task_updated(u);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn probe_and_run(
+        &self,
+        client: Client,
+        mut task: DownloadTask,
+        name_hint: Option<&str>,
+        segs_cfg: usize,
+        limiter: Arc<SpeedLimiter>,
+        cancel: CancellationToken,
+        progress: SharedProgress,
+    ) -> RunOutcome {
+        let probed = tokio::select! {
+            _ = cancel.cancelled() => return RunOutcome::Paused,
+            r = probe_url(&client, &task.final_url, &task.headers) => r,
+        };
+
+        let probe = match probed {
+            Ok(p) => p,
+            Err(e) => return RunOutcome::Failed(e),
+        };
+
+        let settings = self.get_settings().await;
+        task.final_url = probe.final_url;
+        task.total_size = probe.total_size;
+        task.supports_range = probe.supports_range;
+        task.etag = probe.etag;
+        task.last_modified = probe.last_modified;
+        task.mime = probe.mime;
+
+        if is_hls_url_or_mime(&task.final_url, task.mime.as_deref()) {
+            self.apply_hls_meta(&mut task, name_hint, &settings).await;
+            return run_hls_download(client, task, segs_cfg, limiter, cancel, progress).await;
+        }
+
+        // Update filename from probe/media hint unless user explicitly locked a filename
+        let desired = if let Some(hint) = name_hint {
+            sanitize_filename(hint)
+        } else if task.filename_locked {
+            task.filename.clone()
+        } else {
+            probe.filename
+        };
+
+        let current_dir = Path::new(&task.save_dir);
+        let base_dir = Path::new(&settings.download_dir);
+        let save_dir_path = if current_dir == base_dir
+            || current_dir.parent() == Some(base_dir)
+        {
+            resolve_category_dir(base_dir, &desired, &settings)
+        } else {
+            current_dir.to_path_buf()
+        };
+        let _ = fs::create_dir_all(&save_dir_path);
+
+        let final_path = unique_file_path(&save_dir_path, &desired);
+        task.filename = final_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or(desired);
+        task.save_dir = save_dir_path.to_string_lossy().to_string();
+        task.file_path = final_path.to_string_lossy().to_string();
+        task.temp_path = save_dir_path
+            .join(format!(".{}.carbonpart", task.id))
+            .to_string_lossy()
+            .to_string();
+
+        if let Some(total) = task.total_size {
+            progress.total_size.store(total, Ordering::Relaxed);
+            progress.has_total_size.store(true, Ordering::Relaxed);
+        }
+
+        let updated = {
+            let mut st = self.inner.state.write().await;
+            if let Some(t) = st.tasks.iter_mut().find(|t| t.id == task.id) {
+                t.final_url = task.final_url.clone();
+                t.filename = task.filename.clone();
+                t.save_dir = task.save_dir.clone();
+                t.file_path = task.file_path.clone();
+                t.temp_path = task.temp_path.clone();
+                t.total_size = task.total_size;
+                t.supports_range = task.supports_range;
+                t.etag = task.etag.clone();
+                t.last_modified = task.last_modified.clone();
+                t.mime = task.mime.clone();
+                Some(t.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(u) = updated {
+            self.inner.sink.on_task_updated(u);
+        }
+
+        run_download(client, task, segs_cfg, limiter, cancel, progress).await
     }
 
     pub async fn persist_now(&self) {

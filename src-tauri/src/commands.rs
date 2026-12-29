@@ -71,6 +71,16 @@ pub async fn add_download(
 }
 
 #[tauri::command]
+pub async fn update_and_start_task(
+    state: State<'_, AppState>,
+    id: String,
+    filename: Option<String>,
+    save_dir: Option<String>,
+) -> Result<DownloadTask, String> {
+    state.engine.update_and_start_task(&id, filename, save_dir).await
+}
+
+#[tauri::command]
 pub async fn pause_download(state: State<'_, AppState>, id: String) -> Result<(), String> {
     state.engine.pause_task(&id).await
 }

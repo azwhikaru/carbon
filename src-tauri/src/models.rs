@@ -70,6 +70,8 @@ pub struct DownloadTask {
     pub error: Option<String>,
     pub created_at: i64,
     pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub filename_locked: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
