@@ -62,8 +62,11 @@ impl Storage {
     pub fn load_settings(&self) -> AppSettings {
         let mut settings: AppSettings =
             load_json_with_backup(&self.settings_path()).unwrap_or_default();
-        settings.segments = settings.segments.clamp(1, 32);
+        settings.segments = settings.segments.clamp(1, 64);
         settings.max_concurrent = settings.max_concurrent.clamp(1, 16);
+        if !matches!(settings.proxy_mode.as_str(), "system" | "none" | "custom") {
+            settings.proxy_mode = "system".to_string();
+        }
         if settings.download_dir.trim().is_empty() {
             settings.download_dir = default_download_dir().to_string_lossy().to_string();
         }

@@ -11,7 +11,7 @@ use crate::engine::probe::{probe_url, sanitize_filename, sanitize_headers};
 use crate::engine::worker::{run_download, RunOutcome, SharedProgress};
 use crate::engine::writer::unique_file_path;
 use crate::models::{
-    AddTaskRequest, AppSettings, DownloadTask, ProbeResult, ProgressTick, TaskStatus,
+    AddTaskRequest, AppSettings, CategoryRule, DownloadTask, ProbeResult, ProgressTick, TaskStatus,
 };
 use crate::storage::Storage;
 use reqwest::Client;
@@ -50,6 +50,7 @@ struct ActiveHandle {
 struct EngineState {
     tasks: Vec<DownloadTask>,
     settings: AppSettings,
+    client: Client,
     active: HashMap<String, ActiveHandle>,
     dirty_persist: bool,
 }
@@ -61,7 +62,6 @@ pub struct DownloadEngine {
 
 struct EngineInner {
     state: RwLock<EngineState>,
-    client: Client,
     limiter: Arc<SpeedLimiter>,
     storage: Storage,
     sink: Arc<dyn EventSink>,
@@ -75,13 +75,102 @@ pub fn now_millis() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn build_http_client() -> Client {
-    Client::builder()
+pub fn build_http_client(settings: &AppSettings) -> Result<Client, String> {
+    let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .pool_max_idle_per_host(16)
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(reqwest::redirect::Policy::limited(10));
+
+    match settings.proxy_mode.as_str() {
+        "none" => {
+            builder = builder.no_proxy();
+        }
+        "custom" => {
+            let raw = settings.proxy_url.trim();
+            if raw.is_empty() {
+                return Err("Proxy address is required".to_string());
+            }
+            let normalized = if raw.contains("://") {
+                raw.to_string()
+            } else {
+                format!("http://{raw}")
+            };
+            let mut proxy = reqwest::Proxy::all(&normalized)
+                .map_err(|e| format!("Invalid proxy address: {e}"))?;
+            let user = settings.proxy_username.trim();
+            if !user.is_empty() {
+                proxy = proxy.basic_auth(user, &settings.proxy_password);
+            }
+            builder = builder.proxy(proxy);
+        }
+        _ => {}
+    }
+
+    builder
         .build()
-        .expect("failed to build HTTP client")
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))
+}
+
+fn sanitize_subfolder(raw: &str) -> String {
+    let base = raw.trim().replace("..", "");
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    cleaned.trim().trim_matches('.').to_string()
+}
+
+pub fn normalize_category_rules(rules: Vec<CategoryRule>) -> Vec<CategoryRule> {
+    rules
+        .into_iter()
+        .map(|r| {
+            let folder = sanitize_subfolder(&r.folder);
+            let extensions: Vec<String> = r
+                .extensions
+                .into_iter()
+                .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|e| !e.is_empty())
+                .collect();
+            let id = if r.id.trim().is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                r.id.trim().to_string()
+            };
+            CategoryRule {
+                id,
+                folder,
+                extensions,
+            }
+        })
+        .collect()
+}
+
+pub fn resolve_category_dir(base_dir: &Path, filename: &str, settings: &AppSettings) -> PathBuf {
+    if !settings.organize_by_category {
+        return base_dir.to_path_buf();
+    }
+    let ext = match filename.rfind('.') {
+        Some(idx) if idx + 1 < filename.len() => filename[idx + 1..].to_ascii_lowercase(),
+        _ => return base_dir.to_path_buf(),
+    };
+    for rule in &settings.category_rules {
+        let folder = sanitize_subfolder(&rule.folder);
+        if folder.is_empty() {
+            continue;
+        }
+        if rule
+            .extensions
+            .iter()
+            .any(|e| e.trim().trim_start_matches('.').eq_ignore_ascii_case(&ext))
+        {
+            return base_dir.join(folder);
+        }
+    }
+    base_dir.to_path_buf()
 }
 
 impl DownloadEngine {
@@ -89,16 +178,24 @@ impl DownloadEngine {
         let settings = storage.load_settings();
         let tasks = storage.load_tasks();
         let limiter = Arc::new(SpeedLimiter::new(settings.speed_limit_bps));
-        let client = build_http_client();
+        let client = build_http_client(&settings)
+            .or_else(|_| {
+                let fallback = AppSettings {
+                    proxy_mode: "system".to_string(),
+                    ..Default::default()
+                };
+                build_http_client(&fallback)
+            })
+            .expect("failed to build HTTP client");
 
         let inner = Arc::new(EngineInner {
             state: RwLock::new(EngineState {
                 tasks,
                 settings,
+                client,
                 active: HashMap::new(),
                 dirty_persist: false,
             }),
-            client,
             limiter,
             storage,
             sink,
@@ -108,6 +205,10 @@ impl DownloadEngine {
         let engine = Self { inner };
         engine.spawn_ticker();
         engine
+    }
+
+    async fn http_client(&self) -> Client {
+        self.inner.state.read().await.client.clone()
     }
 
     fn spawn_ticker(&self) {
@@ -204,7 +305,8 @@ impl DownloadEngine {
         headers: Option<HashMap<String, String>>,
     ) -> Result<ProbeResult, String> {
         let filtered = headers.map(|h| sanitize_headers(&h)).unwrap_or_default();
-        probe_url(&self.inner.client, url, &filtered).await
+        let client = self.http_client().await;
+        probe_url(&client, url, &filtered).await
     }
 
     pub async fn list_tasks(&self) -> Vec<DownloadTask> {
@@ -234,18 +336,28 @@ impl DownloadEngine {
     }
 
     pub async fn update_settings(&self, mut next: AppSettings) -> Result<AppSettings, String> {
-        next.segments = next.segments.clamp(1, 32);
+        next.segments = next.segments.clamp(1, 64);
         next.max_concurrent = next.max_concurrent.clamp(1, 16);
+        if !matches!(next.proxy_mode.as_str(), "system" | "none" | "custom") {
+            next.proxy_mode = "system".to_string();
+        }
+        next.proxy_url = next.proxy_url.trim().to_string();
+        next.proxy_username = next.proxy_username.trim().to_string();
+        next.category_rules = normalize_category_rules(next.category_rules);
         if next.download_dir.trim().is_empty() {
             next.download_dir = crate::storage::default_download_dir()
                 .to_string_lossy()
                 .to_string();
         }
+
+        // Validate and rebuild HTTP client before mutating active settings
+        let new_client = build_http_client(&next)?;
         self.inner.limiter.set_limit(next.speed_limit_bps);
 
         {
             let mut st = self.inner.state.write().await;
             st.settings = next.clone();
+            st.client = new_client;
         }
 
         let storage = self.inner.storage.clone();
@@ -271,20 +383,10 @@ impl DownloadEngine {
             .map(sanitize_headers)
             .unwrap_or_default();
 
-        let probe = probe_url(&self.inner.client, &trimmed_url, &headers).await?;
+        let client = self.http_client().await;
+        let probe = probe_url(&client, &trimmed_url, &headers).await?;
 
         let settings = self.get_settings().await;
-        let save_dir = req
-            .save_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&settings.download_dir)
-            .to_string();
-
-        let save_path = Path::new(&save_dir);
-        fs::create_dir_all(save_path).map_err(|e| format!("Directory error: {e}"))?;
-
         let desired_name = req
             .filename
             .as_deref()
@@ -293,7 +395,23 @@ impl DownloadEngine {
             .map(sanitize_filename)
             .unwrap_or(probe.filename);
 
-        let final_path = unique_file_path(save_path, &desired_name);
+        let explicit_dir = req
+            .save_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let save_path = match explicit_dir {
+            Some(dir) if Path::new(dir) != Path::new(&settings.download_dir) => {
+                PathBuf::from(dir)
+            }
+            _ => resolve_category_dir(Path::new(&settings.download_dir), &desired_name, &settings),
+        };
+        let save_dir = save_path.to_string_lossy().to_string();
+
+        fs::create_dir_all(&save_path).map_err(|e| format!("Directory error: {e}"))?;
+
+        let final_path = unique_file_path(&save_path, &desired_name);
         let final_name = final_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -589,11 +707,11 @@ impl DownloadEngine {
         progress: SharedProgress,
     ) {
         let engine = self.clone();
-        let client = self.inner.client.clone();
         let limiter = self.inner.limiter.clone();
         let task_id = task.id.clone();
 
         tokio::spawn(async move {
+            let client = engine.http_client().await;
             let outcome = run_download(
                 client,
                 task,

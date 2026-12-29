@@ -94,8 +94,60 @@ pub struct ProbeResult {
     pub mime: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryRule {
+    pub id: String,
+    pub folder: String,
+    pub extensions: Vec<String>,
+}
+
+pub fn default_category_rules() -> Vec<CategoryRule> {
+    let ext = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect();
+    vec![
+        CategoryRule {
+            id: "video".to_string(),
+            folder: "Video".to_string(),
+            extensions: ext(&["mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "ts"]),
+        },
+        CategoryRule {
+            id: "audio".to_string(),
+            folder: "Music".to_string(),
+            extensions: ext(&["mp3", "flac", "wav", "aac", "ogg", "m4a", "opus", "wma"]),
+        },
+        CategoryRule {
+            id: "compressed".to_string(),
+            folder: "Compressed".to_string(),
+            extensions: ext(&["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "iso", "dmg"]),
+        },
+        CategoryRule {
+            id: "documents".to_string(),
+            folder: "Documents".to_string(),
+            extensions: ext(&["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "epub"]),
+        },
+        CategoryRule {
+            id: "programs".to_string(),
+            folder: "Programs".to_string(),
+            extensions: ext(&["exe", "msi", "msix", "appimage", "deb", "rpm", "pkg", "apk"]),
+        },
+        CategoryRule {
+            id: "images".to_string(),
+            folder: "Images".to_string(),
+            extensions: ext(&["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic", "ico"]),
+        },
+    ]
+}
+
 fn default_progress_style() -> String {
     "bar".to_string()
+}
+
+fn default_proxy_mode() -> String {
+    "system".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +165,18 @@ pub struct AppSettings {
     pub language: String,
     #[serde(default = "default_progress_style")]
     pub progress_style: String,
+    #[serde(default = "default_proxy_mode")]
+    pub proxy_mode: String,
+    #[serde(default)]
+    pub proxy_url: String,
+    #[serde(default)]
+    pub proxy_username: String,
+    #[serde(default)]
+    pub proxy_password: String,
+    #[serde(default = "default_true")]
+    pub organize_by_category: bool,
+    #[serde(default = "default_category_rules")]
+    pub category_rules: Vec<CategoryRule>,
 }
 
 impl Default for AppSettings {
@@ -131,6 +195,12 @@ impl Default for AppSettings {
             theme: "system".to_string(),
             language: "auto".to_string(),
             progress_style: "bar".to_string(),
+            proxy_mode: "system".to_string(),
+            proxy_url: String::new(),
+            proxy_username: String::new(),
+            proxy_password: String::new(),
+            organize_by_category: true,
+            category_rules: default_category_rules(),
         }
     }
 }

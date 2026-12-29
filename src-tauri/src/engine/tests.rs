@@ -360,3 +360,95 @@ async fn speed_limiter_throttles_throughput() {
     let elapsed = start.elapsed();
     assert!(elapsed >= Duration::from_millis(350), "elapsed was {elapsed:?}");
 }
+
+#[test]
+fn category_subfolder_routing() {
+    let base = Path::new("C:\\Downloads");
+    let mut settings = AppSettings {
+        organize_by_category: true,
+        category_rules: vec![
+            CategoryRule {
+                id: "archives".to_string(),
+                folder: "压缩包".to_string(),
+                extensions: vec!["zip".to_string(), ".7z".to_string()],
+            },
+            CategoryRule {
+                id: "unsafe".to_string(),
+                folder: "../Movies:HD".to_string(),
+                extensions: vec!["mp4".to_string()],
+            },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_category_dir(base, "release.ZIP", &settings),
+        base.join("压缩包")
+    );
+    assert_eq!(
+        resolve_category_dir(base, "archive.7z", &settings),
+        base.join("压缩包")
+    );
+    // Traversal and illegal characters are stripped from custom folder names
+    let safe_video = resolve_category_dir(base, "clip.mp4", &settings);
+    assert_eq!(safe_video, base.join("_Movies_HD"));
+    // Unmatched extension stays in base dir
+    assert_eq!(resolve_category_dir(base, "data.bin", &settings), base);
+    // Disabled toggle keeps everything in base dir
+    settings.organize_by_category = false;
+    assert_eq!(resolve_category_dir(base, "release.zip", &settings), base);
+}
+
+#[test]
+fn proxy_client_builder_validation() {
+    let sys = AppSettings {
+        proxy_mode: "system".to_string(),
+        ..Default::default()
+    };
+    assert!(build_http_client(&sys).is_ok());
+
+    let none = AppSettings {
+        proxy_mode: "none".to_string(),
+        ..Default::default()
+    };
+    assert!(build_http_client(&none).is_ok());
+
+    let http_proxy = AppSettings {
+        proxy_mode: "custom".to_string(),
+        proxy_url: "127.0.0.1:7890".to_string(),
+        ..Default::default()
+    };
+    assert!(build_http_client(&http_proxy).is_ok());
+
+    let socks_proxy = AppSettings {
+        proxy_mode: "custom".to_string(),
+        proxy_url: "socks5://127.0.0.1:1080".to_string(),
+        proxy_username: "user".to_string(),
+        proxy_password: "secret".to_string(),
+        ..Default::default()
+    };
+    assert!(build_http_client(&socks_proxy).is_ok());
+
+    let empty_custom = AppSettings {
+        proxy_mode: "custom".to_string(),
+        proxy_url: "   ".to_string(),
+        ..Default::default()
+    };
+    assert!(build_http_client(&empty_custom).is_err());
+}
+
+#[tokio::test]
+async fn custom_segment_count_clamping() {
+    let tmp = TempDir::new().unwrap();
+    let storage = Storage::new(tmp.path().join("data"));
+    let engine = DownloadEngine::new(storage, Arc::new(NoopEventSink));
+    let mut s = engine.get_settings().await;
+    s.segments = 24;
+    let saved = engine.update_settings(s).await.unwrap();
+    assert_eq!(saved.segments, 24);
+
+    let mut over = saved;
+    over.segments = 200;
+    let clamped = engine.update_settings(over).await.unwrap();
+    assert_eq!(clamped.segments, 64);
+    engine.shutdown_gracefully().await;
+}

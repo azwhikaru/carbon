@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
+#[cfg(target_os = "linux")]
 use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
@@ -149,9 +150,40 @@ pub async fn open_task_file(
         .get_task(&id)
         .await
         .ok_or_else(|| "Task not found".to_string())?;
-    app.opener()
-        .open_path(&task.file_path, None::<&str>)
-        .map_err(|e| e.to_string())
+    let file_path = std::path::Path::new(&task.file_path);
+    if !file_path.exists() {
+        return Err("File not found".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let norm = task.file_path.replace('/', "\\");
+        std::process::Command::new("cmd.exe")
+            .creation_flags(0x0800_0000)
+            .raw_arg(format!("/C start \"\" \"{norm}\""))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&task.file_path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        app.opener()
+            .open_path(&task.file_path, None::<&str>)
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -165,9 +197,59 @@ pub async fn reveal_task_file(
         .get_task(&id)
         .await
         .ok_or_else(|| "Task not found".to_string())?;
-    app.opener()
-        .reveal_item_in_dir(&task.file_path)
-        .map_err(|e| e.to_string())
+
+    let file_path = std::path::Path::new(&task.file_path);
+    let save_dir = std::path::Path::new(&task.save_dir);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if file_path.exists() {
+            let norm = task.file_path.replace('/', "\\");
+            cmd.raw_arg(format!("/select,\"{norm}\""));
+        } else if save_dir.exists() {
+            let norm_dir = task.save_dir.replace('/', "\\");
+            cmd.raw_arg(format!("\"{norm_dir}\""));
+        } else {
+            return Err("Folder not found".to_string());
+        }
+        cmd.spawn().map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if file_path.exists() {
+            cmd.arg("-R").arg(&task.file_path);
+        } else if save_dir.exists() {
+            cmd.arg(&task.save_dir);
+        } else {
+            return Err("Folder not found".to_string());
+        }
+        cmd.spawn().map_err(|e| e.to_string())?;
+        let _ = app;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if file_path.exists() {
+            if app.opener().reveal_item_in_dir(&task.file_path).is_ok() {
+                return Ok(());
+            }
+        }
+        if save_dir.exists() {
+            std::process::Command::new("xdg-open")
+                .arg(&task.save_dir)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        Err("Folder not found".to_string())
+    }
 }
 
 #[tauri::command]

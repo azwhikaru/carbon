@@ -30,10 +30,10 @@ thiserror = "2"
 directories = "6"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "http2", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "stream", "http2", "charset", "socks"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2", "charset", "socks"] }
 
 [dev-dependencies]
 sha2 = "0.10"
