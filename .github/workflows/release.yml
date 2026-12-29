@@ -1,15 +1,17 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag (defaults to v<package.json version>)"
         required: false
         type: string
+      prerelease:
+        description: "Mark release as prerelease"
+        required: false
+        default: false
+        type: boolean
       draft:
         description: "Keep release as draft"
         required: false
@@ -57,7 +59,7 @@ jobs:
                 target_commitish: context.sha,
                 name: `Carbon ${tagName}`,
                 draft: true,
-                prerelease: false,
+                prerelease: Boolean(context.payload.inputs?.prerelease),
                 generate_release_notes: true,
               });
               target = created.data;
@@ -128,6 +130,7 @@ jobs:
           tagName: ${{ needs.prepare.outputs.tag_name }}
           releaseName: "Carbon ${{ needs.prepare.outputs.tag_name }}"
           releaseDraft: true
+          prerelease: ${{ inputs.prerelease }}
           args: ${{ matrix.args }}
 
       - name: Upload desktop bundle artifact

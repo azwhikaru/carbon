@@ -1,0 +1,258 @@
+name: Rolling
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: rolling-build
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - name: Update rolling tag and release
+        id: release
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const tagName = "rolling";
+            const shortSha = context.sha.slice(0, 7);
+            const body = `Rolling build from \`main\` (${shortSha}).`;
+
+            try {
+              await github.rest.git.updateRef({
+                owner,
+                repo,
+                ref: `tags/${tagName}`,
+                sha: context.sha,
+                force: true,
+              });
+            } catch (err) {
+              if (err.status === 422 || err.status === 404) {
+                await github.rest.git.createRef({
+                  owner,
+                  repo,
+                  ref: `refs/tags/${tagName}`,
+                  sha: context.sha,
+                });
+              } else {
+                throw err;
+              }
+            }
+
+            const releases = await github.rest.repos.listReleases({
+              owner,
+              repo,
+              per_page: 50,
+            });
+
+            let target = releases.data.find((r) => r.tag_name === tagName);
+            if (target) {
+              const assets = await github.rest.repos.listReleaseAssets({
+                owner,
+                repo,
+                release_id: target.id,
+                per_page: 100,
+              });
+              for (const asset of assets.data) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: asset.id,
+                });
+              }
+              const updated = await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: target.id,
+                tag_name: tagName,
+                target_commitish: context.sha,
+                name: "Carbon Rolling",
+                body,
+                draft: false,
+                prerelease: true,
+              });
+              target = updated.data;
+            } else {
+              const created = await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: tagName,
+                target_commitish: context.sha,
+                name: "Carbon Rolling",
+                body,
+                draft: false,
+                prerelease: true,
+              });
+              target = created.data;
+            }
+
+            core.setOutput("release_id", String(target.id));
+            core.setOutput("tag_name", tagName);
+
+  build-desktop:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ""
+            targets: ""
+            artifact: carbon-windows-rolling
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+            targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+            artifact: carbon-macos-universal-rolling
+          - os: ubuntu-22.04
+            args: ""
+            targets: ""
+            artifact: carbon-linux-rolling
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Build and upload rolling desktop release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: rolling
+          releaseName: "Carbon Rolling"
+          releaseDraft: false
+          prerelease: true
+          args: ${{ matrix.args }}
+
+      - name: Upload desktop bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: warn
+          path: |
+            src-tauri/target/**/release/bundle/**/*.exe
+            src-tauri/target/**/release/bundle/**/*.msi
+            src-tauri/target/**/release/bundle/**/*.dmg
+            src-tauri/target/**/release/bundle/**/*.app.tar.gz
+            src-tauri/target/**/release/bundle/**/*.deb
+            src-tauri/target/**/release/bundle/**/*.rpm
+            src-tauri/target/**/release/bundle/**/*.AppImage
+
+  build-extension:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pack and verify CRX3 and ZIP
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+        run: |
+          node scripts/pack-crx.mjs
+          node scripts/pack-crx.mjs --verify
+
+      - name: Upload extension assets to rolling release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+        with:
+          script: |
+            const fs = require("node:fs");
+            const { owner, repo } = context.repo;
+            const releaseId = Number(process.env.RELEASE_ID);
+
+            const assets = [
+              {
+                name: "carbon-extension.crx",
+                filePath: "dist/carbon-extension.crx",
+                contentType: "application/x-chrome-extension",
+              },
+              {
+                name: "carbon-extension.zip",
+                filePath: "dist/carbon-extension.zip",
+                contentType: "application/zip",
+              },
+            ];
+
+            const existing = await github.rest.repos.listReleaseAssets({
+              owner,
+              repo,
+              release_id: releaseId,
+              per_page: 100,
+            });
+
+            for (const asset of assets) {
+              const old = existing.data.find((a) => a.name === asset.name);
+              if (old) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner,
+                  repo,
+                  asset_id: old.id,
+                });
+              }
+              const data = fs.readFileSync(asset.filePath);
+              await github.rest.repos.uploadReleaseAsset({
+                owner,
+                repo,
+                release_id: releaseId,
+                name: asset.name,
+                data,
+                headers: {
+                  "content-type": asset.contentType,
+                  "content-length": data.length,
+                },
+              });
+            }
+
+      - name: Upload extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carbon-extension-rolling
+          path: |
+            dist/carbon-extension.crx
+            dist/carbon-extension.zip
