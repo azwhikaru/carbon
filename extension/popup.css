@@ -234,6 +234,17 @@ body {
   gap: 8px;
 }
 
+.row-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row-sub .metric {
+  font-size: 10.5px;
+}
+
 .tag {
   display: inline-flex;
   align-items: center;

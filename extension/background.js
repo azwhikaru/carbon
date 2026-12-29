@@ -8,6 +8,77 @@ const MAX_MEDIA_PER_TAB = 40;
 
 const tabMedia = new Map();
 const reqReferrers = new Map();
+const sizeCache = new Map();
+const MAX_SIZE_CACHE = 200;
+
+function extractOrigin(ref) {
+  if (!ref) return "";
+  try {
+    return new URL(ref).origin;
+  } catch {
+    return "";
+  }
+}
+
+function parseContentRangeTotal(val) {
+  if (!val || typeof val !== "string") return 0;
+  const slash = val.lastIndexOf("/");
+  if (slash < 0) return 0;
+  const part = val.slice(slash + 1).trim();
+  if (!part || part === "*") return 0;
+  const n = parseInt(part, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+async function probeUrlSize(url, referrer) {
+  if (!url || !/^https?:\/\//i.test(url)) return 0;
+  if (sizeCache.has(url)) return sizeCache.get(url);
+
+  let found = 0;
+  const headers = {};
+  if (referrer && /^https?:\/\//i.test(referrer)) {
+    // Note: browsers disallow setting Referer manually in fetch; credentials carry cookies
+  }
+
+  const tryFetch = async (opts) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1600);
+    try {
+      const resp = await fetch(url, {
+        ...opts,
+        signal: controller.signal,
+        credentials: "include",
+        headers: { ...headers, ...(opts.headers || {}) },
+      });
+      const cr = parseContentRangeTotal(resp.headers.get("content-range"));
+      if (cr > 0) return cr;
+      const cl = parseInt(resp.headers.get("content-length") || "0", 10);
+      if (Number.isFinite(cl) && cl > 0) return cl;
+      return 0;
+    } catch {
+      return 0;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  found = await tryFetch({ method: "HEAD" });
+  if (found <= 0) {
+    found = await tryFetch({
+      method: "GET",
+      headers: { Range: "bytes=0-0" },
+    });
+  }
+
+  if (found > 0) {
+    if (sizeCache.size >= MAX_SIZE_CACHE) {
+      const firstKey = sizeCache.keys().next().value;
+      sizeCache.delete(firstKey);
+    }
+    sizeCache.set(url, found);
+  }
+  return found;
+}
 
 function getTabMap(tabId) {
   let m = tabMedia.get(tabId);
@@ -80,6 +151,7 @@ async function getCookieHeader(url) {
 
 async function sendToCarbon({ url, filename, referrer, mime, fileSize }) {
   const cookies = await getCookieHeader(url);
+  const origin = extractOrigin(referrer);
   const resp = await fetchWithTimeout(
     "/v1/downloads",
     {
@@ -91,6 +163,8 @@ async function sendToCarbon({ url, filename, referrer, mime, fileSize }) {
         referrer: referrer || undefined,
         cookies: cookies || undefined,
         userAgent: navigator.userAgent,
+        origin: origin || undefined,
+        acceptLanguage: navigator.language || undefined,
         mime: mime || undefined,
         fileSize: typeof fileSize === "number" && fileSize > 0 ? fileSize : undefined,
       }),
@@ -154,11 +228,14 @@ chrome.webRequest.onResponseStarted.addListener(
     const headers = details.responseHeaders || [];
     let mime = "";
     let size = 0;
+    let rangeTotal = 0;
     for (const h of headers) {
       const name = h.name.toLowerCase();
       if (name === "content-type") mime = (h.value || "").toLowerCase();
       else if (name === "content-length") size = parseInt(h.value || "0", 10) || 0;
+      else if (name === "content-range") rangeTotal = parseContentRangeTotal(h.value);
     }
+    const effectiveSize = rangeTotal > 0 ? rangeTotal : size;
 
     const isManifest =
       mime.includes("mpegurl") ||
@@ -171,9 +248,9 @@ chrome.webRequest.onResponseStarted.addListener(
 
     if (!isManifest && !isMediaMime) return;
     // Skip tiny audio effects or tracking clips
-    if (!isManifest && size > 0 && size < MIN_CAPTURE_SIZE) return;
-    // Skip individual TS/M4S segment fragments to keep the list clean
-    if (/\.(ts|m4s)(\?|#|$)/i.test(details.url) && !isManifest) return;
+    if (!isManifest && effectiveSize > 0 && effectiveSize < MIN_CAPTURE_SIZE) return;
+    // Skip individual TS/M4S segment fragments unless they look like a full stream (>2 MB)
+    if (/\.(ts|m4s)(\?|#|$)/i.test(details.url) && !isManifest && effectiveSize < 2 * 1024 * 1024) return;
 
     const map = getTabMap(details.tabId);
     if (!map.has(details.url) && map.size >= MAX_MEDIA_PER_TAB) {
@@ -192,7 +269,7 @@ chrome.webRequest.onResponseStarted.addListener(
       filename: filenameFromUrl(details.url, ext),
       format,
       quality: "",
-      size,
+      size: effectiveSize,
       mime,
       referrer,
       kind: isManifest ? "hls" : "media",
@@ -319,6 +396,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const tabId = Number(msg.tabId);
     const items = tabMedia.has(tabId) ? Array.from(tabMedia.get(tabId).values()) : [];
     sendResponse({ items });
+    return true;
+  }
+  if (msg?.type === "probeMediaSizes" && Array.isArray(msg.items)) {
+    const targets = msg.items.slice(0, 12);
+    Promise.all(
+      targets.map(async (it) => {
+        const size = await probeUrlSize(it.url, it.referrer);
+        return [it.url, size];
+      })
+    )
+      .then((pairs) => {
+        const sizes = {};
+        for (const [u, sz] of pairs) {
+          if (sz > 0) sizes[u] = sz;
+        }
+        sendResponse({ sizes });
+      })
+      .catch(() => sendResponse({ sizes: {} }));
     return true;
   }
   if (msg?.type === "grabMedia" && msg.item?.url) {

@@ -151,6 +151,25 @@ function renderTasks(tasks) {
       fill.style.width = `${pct}%`;
       track.appendChild(fill);
       main.appendChild(track);
+
+      const sub = document.createElement("div");
+      sub.className = "row-sub";
+      const dlText = formatBytes(task.downloaded || 0) || "0 B";
+      const szText =
+        task.totalSize && task.totalSize > 0
+          ? `${dlText} / ${formatBytes(task.totalSize)}`
+          : dlText;
+      const left = document.createElement("span");
+      left.className = "metric";
+      left.textContent = szText;
+      sub.appendChild(left);
+      if (task.totalSize && task.totalSize > 0) {
+        const right = document.createElement("span");
+        right.className = "metric";
+        right.textContent = `${pct}%`;
+        sub.appendChild(right);
+      }
+      main.appendChild(sub);
     }
 
     row.appendChild(main);
@@ -292,6 +311,33 @@ async function scanActiveTabMedia() {
     updateMediaBadge();
     if (activeTab === "media") {
       renderMedia();
+    }
+
+    const missing = mediaItems.filter(
+      (it) => !it.size && it.kind !== "page" && it.kind !== "hls"
+    );
+    if (missing.length > 0) {
+      chrome.runtime.sendMessage(
+        {
+          type: "probeMediaSizes",
+          items: missing.map((it) => ({ url: it.url, referrer: it.referrer })),
+        },
+        (resp) => {
+          void chrome.runtime.lastError;
+          const sizes = resp?.sizes;
+          if (!sizes) return;
+          let changed = false;
+          for (const it of mediaItems) {
+            if (!it.size && sizes[it.url] > 0) {
+              it.size = sizes[it.url];
+              changed = true;
+            }
+          }
+          if (changed && activeTab === "media") {
+            renderMedia();
+          }
+        }
+      );
     }
   } catch {
     // ignore restricted pages

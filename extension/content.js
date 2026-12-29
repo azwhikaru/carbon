@@ -194,16 +194,22 @@ function scanPageMedia() {
           });
         }
         const dashVideos = info?.data?.dash?.video;
+        const durationSec = Number(info?.data?.timelength || 0) / 1000;
         if (Array.isArray(dashVideos) && dashVideos.length > 0) {
           const top = dashVideos[0];
           const url = top.baseUrl || top.base_url;
           if (isHttpUrl(url)) {
+            const estSize =
+              top.bandwidth && durationSec > 0
+                ? Math.round((Number(top.bandwidth) * durationSec) / 8)
+                : 0;
             push({
               url,
               title: pageTitle,
               filename: `${pageTitle}.mp4`,
               format: "MP4",
               quality: top.height ? `${top.height}p` : "",
+              size: estSize,
               kind: "video",
             });
           }
@@ -603,6 +609,32 @@ async function collectStreams() {
   cachedStreams = Array.from(merged.values());
   if (dropBtn) {
     dropBtn.style.display = cachedStreams.length > 1 ? "flex" : "none";
+  }
+
+  // Probe missing sizes asynchronously in background so dropdown shows file sizes
+  const missing = cachedStreams.filter((it) => !it.size && it.kind !== "page" && it.kind !== "hls");
+  if (missing.length > 0) {
+    chrome.runtime.sendMessage(
+      {
+        type: "probeMediaSizes",
+        items: missing.map((it) => ({ url: it.url, referrer: it.referrer })),
+      },
+      (resp) => {
+        void chrome.runtime.lastError;
+        const sizes = resp?.sizes;
+        if (!sizes) return;
+        let changed = false;
+        for (const it of cachedStreams) {
+          if (!it.size && sizes[it.url] > 0) {
+            it.size = sizes[it.url];
+            changed = true;
+          }
+        }
+        if (changed && menuOpen) {
+          renderMenu(cachedStreams);
+        }
+      }
+    );
   }
   return cachedStreams;
 }
